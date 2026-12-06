@@ -1,5 +1,8 @@
 // The shell's HTTP API, as a handler mounted on the document service's Express application under /api.
 // The runtime brings the pages' same-origin requests here over the app's private socket.
+import { execFileSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import * as store from './store.ts'
 import { keyToOpen, releaseDocument } from './sessions.ts'
@@ -7,6 +10,43 @@ import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
 
 const MAX_BODY_BYTES = 200 * 1024 * 1024
+
+// The language of the system, as a code the editors have a translation for. This runtime's pages all
+// report English as navigator.language, whatever the system's language is, and the editors would come up
+// in English on a system in another language; so the backend asks the system itself.
+let systemLanguageCode: string | null = null
+
+function languageOf(language: string, region: string): string {
+  if (language === 'zh') return ['TW', 'HK', 'MO'].includes(region) ? 'zh-TW' : 'zh'
+  return region === '' ? language : `${language}-${region}`
+}
+
+function systemLanguage(): string {
+  if (systemLanguageCode) return systemLanguageCode
+  let guess = ''
+  const fromEnvironment = /^([a-z]{2,3})_([A-Z]{2})?/.exec(process.env.LC_MESSAGES || process.env.LANG || process.env.LC_ALL || '')
+  if (fromEnvironment) {
+    guess = languageOf(fromEnvironment[1], fromEnvironment[2] || '')
+  } else if (process.platform === 'darwin') {
+    // macOS keeps the user's languages apart from the shell's; the first of them is the preferred one.
+    try {
+      const first = /"([a-z]{2,3})(?:-[A-Za-z]{4})?(?:-([A-Z]{2}))?/.exec(
+        execFileSync('defaults', ['read', '-g', 'AppleLanguages'], { encoding: 'utf8' }),
+      )
+      if (first) guess = languageOf(first[1], first[2] || '')
+    } catch {
+      // The system does not say: English.
+    }
+  }
+  const translations = new Set(
+    readdirSync(path.join(store.resourceDirectory(), 'vendor', 'onlyoffice', 'web-apps', 'apps', 'documenteditor', 'main', 'locale')).map(
+      (name) => name.replace(/\.json$/, '').toLowerCase(),
+    ),
+  )
+  const known = (code: string) => translations.has(code.toLowerCase())
+  systemLanguageCode = known(guess) ? guess : known(guess.split('-')[0]) ? guess.split('-')[0] : 'en'
+  return systemLanguageCode
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -71,7 +111,18 @@ export function createShell() {
     const query = new URLSearchParams(rawQuery)
     const method = req.method || 'GET'
 
-    if (pathname === '/health') return sendJson(res, { ok: true, documentService: documentServiceReady })
+      if (pathname === '/health') return sendJson(res, { ok: true, documentService: documentServiceReady })
+      // What language the editors and the list are shown in (see systemLanguage). Asked before anything
+      // is opened, so it must not fail the way a broken document would.
+      if (pathname === '/locale') {
+        let locale = 'en'
+        try {
+          locale = systemLanguage()
+        } catch {
+          // The system does not say: English.
+        }
+        return sendJson(res, { locale })
+      }
     if (!pathname.startsWith('/documents')) return sendError(res, 404, '没有这个接口')
 
     try {

@@ -44,6 +44,11 @@ export function setResourceRoot(dir: string): void {
   resourceRoot = dir
 }
 
+/** Where the backend's files are: `vendor/` and `node_modules/` are next to them. */
+export function resourceDirectory(): string {
+  return resourceRoot
+}
+
 function templateRoot(): string {
   return path.join(resourceRoot, 'vendor', 'onlyoffice', 'document-templates', 'new')
 }

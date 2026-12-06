@@ -219,3 +219,33 @@ dialog menu {
   padding: 0;
   list-style: none;
 }
+
+.about-licence {
+  padding: 10px 24px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.about-licence p {
+  margin: 0;
+}
+
+.about-licence button {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+#licence-text {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  user-select: text;
+}

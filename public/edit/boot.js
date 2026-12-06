@@ -7,7 +7,7 @@
 // given the document to open, and the editor's messages are answered.
 import { window as self } from 'acde:window'
 import { registerActions } from '../actions.js'
-import { editorUrl } from '../editor-url.js'
+import { askForSystemLanguage, editorUrl } from '../editor-url.js'
 import { documentOf, onLaterRequests, openDocumentWindow, saveToComputer, withExtension } from '../documents.js'
 
 const params = new URLSearchParams(location.search)
@@ -252,6 +252,72 @@ function watchSlides() {
   }
 }
 
+// ONLYOFFICE Docs is used here in a modified version, and its licence asks a modified version to say so
+// where the user can see it, with the licence within reach: the editor's About box says it, and shows
+// the licence's full text (the backend's /license.txt) on request.
+const MODIFIED_ON = '2026-12-07'
+
+function noticeInAbout(attempt = 0) {
+  const app = window.DE || window.PE || window.SSE
+  const menu = app && typeof app.getController === 'function' ? app.getController('LeftMenu') : null
+  const about = menu && menu.leftMenu && typeof menu.leftMenu.getMenu === 'function' ? menu.leftMenu.getMenu('about') : null
+  if (!about || typeof about.show !== 'function') {
+    if (attempt < 20) setTimeout(() => noticeInAbout(attempt + 1), 500)
+    return
+  }
+  const add = () => {
+    const table = about.$el && about.$el.find('#id-about-licensor-info')
+    if (!table || !table.length || document.getElementById('app-notice')) return
+    const cell = document.createElement('td')
+    cell.id = 'app-notice'
+    cell.colSpan = 3
+    cell.align = 'center'
+    cell.className = 'padding-small'
+    // One line each, and wrapped inside the box (the styles of the box do not wrap these labels).
+    const put = (element, className) => {
+      if (className) element.className = className
+      element.style.cssText = 'display:block;white-space:normal;overflow-wrap:anywhere;text-align:center'
+      cell.append(element)
+      return element
+    }
+    const line = (className, text) => {
+      const label = document.createElement('label')
+      label.textContent = text
+      return put(label, className)
+    }
+    line('asc-about-desc-name', '为 Dopame OS 修改的版本')
+    line('asc-about-desc', `修改于 ${MODIFIED_ON}：本版本为适配 Dopame OS 做了修改，基于 Ascensio System SIA 开发的 ONLYOFFICE Docs 10.0.0。`)
+    line('asc-about-desc', '许可证：GNU Affero General Public License v3 及其附加条款')
+    const link = document.createElement('a')
+    link.href = '/license.txt'
+    link.textContent = '许可证全文'
+    put(link, '')
+    const full = document.createElement('pre')
+    full.hidden = true
+    full.style.cssText =
+      'display:block;max-height:40vh;overflow:auto;text-align:left;font-size:12px;user-select:text'
+    cell.append(full)
+    link.addEventListener('click', async (event) => {
+      event.preventDefault()
+      if (!full.textContent) {
+        const response = await fetch('/license.txt')
+        full.textContent = response.ok ? await response.text() : `读取许可证失败（HTTP ${response.status}）`
+      }
+      full.hidden = !full.hidden
+    })
+    const row = document.createElement('tr')
+    row.append(cell)
+    table[0].append(row)
+  }
+  const show = about.show
+  about.show = function (...args) {
+    const shown = show.apply(this, args)
+    add()
+    return shown
+  }
+  add()
+}
+
 function saveNow() {
   // With "forcesave" on, the editor's Save sends everything typed to the document service, which
   // writes the document's file and then reports back.
@@ -279,6 +345,7 @@ function onMessage(event) {
     case 'onDocumentReady':
       say('')
       redrawIcons()
+      noticeInAbout()
       if (location.pathname.includes('/presentationeditor/')) watchSlides()
       break
     case 'asc_onZoomChange':
@@ -426,6 +493,8 @@ async function main() {
     return
   }
   window.addEventListener('message', onMessage)
+  // Where this window goes on from the document, it names the system's language (editor-url.js).
+  askForSystemLanguage()
   // The editor may have posted messages while this script was still loading: the page kept them
   // (see the patch of the editors' pages in vendor/patches), and they are taken over here.
   for (const data of window.__onlyofficeEarlyEvents.splice(0)) onMessage({ source: window, data })

@@ -5,8 +5,12 @@
 // (see documents.js) goes on from here to what was asked for.
 import { window as self } from 'acde:window'
 import { registerActions } from './actions.js'
-import { editorUrl } from './editor-url.js'
+import { askForSystemLanguage, editorUrl } from './editor-url.js'
 import { api, createDocument, documentOf, fileNameOf, importFile, openDocumentWindow, saveToComputer } from './documents.js'
+
+// The editors are shown in the system's language (editor-url.js); it is asked for now, so that it is
+// known by the time a document is opened.
+askForSystemLanguage()
 
 const KIND_LABEL = { docx: '文档', xlsx: '表格', pptx: '演示文稿' }
 
@@ -235,6 +239,32 @@ importInput.addEventListener('change', async () => {
   importInput.value = ''
 })
 search.addEventListener('input', render)
+
+// The licence of ONLYOFFICE Docs, of which this app is a modified version: its full text on request.
+const licenceButton = document.querySelector('#licence')
+const licenceText = document.querySelector('#licence-text')
+licenceButton.addEventListener('click', async () => {
+  if (!licenceText.hidden) {
+    licenceText.hidden = true
+    licenceButton.setAttribute('aria-expanded', 'false')
+    return
+  }
+  licenceButton.disabled = true
+  try {
+    if (!licenceText.textContent) {
+      const response = await fetch('/license.txt')
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      licenceText.textContent = await response.text()
+    }
+    licenceText.hidden = false
+    licenceButton.setAttribute('aria-expanded', 'true')
+    licenceText.focus()
+  } catch (error) {
+    say(`读取许可证失败：${error.message}`)
+  } finally {
+    licenceButton.disabled = false
+  }
+})
 
 // What the system or another app asks this app to show: a document (edit-document), or a file from the
 // file manager (open-file), which is imported first. It reaches the window of this app that has been

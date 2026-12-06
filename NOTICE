@@ -1,0 +1,32 @@
+ONLYOFFICE Docs for Dopame OS — notice
+
+This application is a modified version of ONLYOFFICE Docs (DocumentServer) 10.0.0
+(https://github.com/ONLYOFFICE/DocumentServer, tag v10.0.0; package version 10.0.0-169),
+developed by Ascensio System SIA (https://www.onlyoffice.com/).
+
+Modifications, made for Dopame OS on 2026-12-06 and 2026-12-07 (GitHub: doge-th, with AI
+assistance — see README, "AI tools"):
+
+ - The document service runs inside the application's backend instead of a server of its own,
+   and reports every save to the application's document store (src/backend/).
+ - The editors are opened in a window of their own, with a start script of the application in
+   place of ONLYOFFICE's integration script (public/edit/). Two lines added to each editor's page
+   load that script (vendor/patches/0001-editor-page-boot-script.patch).
+ - One line of the document service's sources (vendor/patches/0002-axios-from-the-application-
+   dependencies.patch) and the version it reports (vendor/patches/0003-version-of-the-package.patch).
+ - The editors' icon sprites for high-density screens are reduced (tools/shrink-sprites.ts).
+ - The font tables are generated from the package's own fonts, for the layout of this application
+   (tools/gen-fonts.sh).
+
+The editors' engine (sdkjs), the editors' applications (web-apps), the converter (x2t) and the
+fonts are the ones of the official package; everything of them that differs from the package
+is listed above. The changes are applied when the files are taken from the package
+(tools/vendor-onlyoffice.sh), not to the upstream repositories.
+
+Licence: GNU Affero General Public License v3, with the additional terms of Ascensio System SIA.
+The full text is in LICENSE (the package's own LICENSE.txt) and is shown in the application.
+The third-party notices of the package are in vendor/onlyoffice/3rd-Party.txt. Icons,
+illustrations and other non-code content of the package are under CC BY-SA 4.0.
+
+ONLYOFFICE is a trademark of Ascensio System SIA. This application is not an official ONLYOFFICE
+product; the name is used only to say what it is based on.

@@ -138,6 +138,13 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
 
     mount(app)
 
+    // The licence of ONLYOFFICE Docs — AGPL-3.0 with the terms of Ascensio System SIA. Its additional
+    // terms ask a modified version to point to the licence from its user interface, which the document
+    // list and the editors' About box do.
+    app.get('/license.txt', (_req: http.IncomingMessage, res: http.ServerResponse) => {
+      res.sendFile(path.join(packageRoot, 'LICENSE.txt'))
+    })
+
     // The app's own pages — the document list at "/", and the script each editor page starts with —
     // are among the backend's files; everything else under "/" is the document service's to answer.
     const express: Loose = inService('express')
