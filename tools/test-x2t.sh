@@ -34,6 +34,14 @@ cp "$GEN/bin/font_selection.bin" "$BIN/"
 # They are made relative to the converter's working directory, which the app sets to this directory.
 sed "s|$(cat "$GEN/bin/font-paths.txt")|../../../core-fonts|g" "$GEN/bin/AllFonts.js" > "$BIN/AllFonts.js"
 echo "first font in the converter's table: $(grep -m1 -o '"[^"]*ASC.ttf"' "$BIN/AllFonts.js")"
+# The converter's binary font table too must name the fonts by the path they have from here: it is a
+# cache whose paths cannot be rewritten, and the PDF writer takes the font files from it.
+if strings "$BIN/font_selection.bin" | grep -q "^/"; then
+  echo "the converter's binary font table names fonts by absolute paths, of the machine that made it:"
+  strings "$BIN/font_selection.bin" | grep -m3 "^/"
+  exit 1
+fi
+echo "first font in the converter's binary table: $(strings "$BIN/font_selection.bin" | grep -m1 "ASC.ttf")"
 
 cd "$BIN"
 TEMPLATES="$DS/document-templates/new/default"
