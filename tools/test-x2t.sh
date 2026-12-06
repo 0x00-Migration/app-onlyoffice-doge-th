@@ -39,39 +39,45 @@ XML
 }
 
 # convert <name> <output file>
+# It fails when x2t fails or leaves no output; the log of the conversion is in <name>.log next to it.
 convert() {
   echo "== $1"
   local status=0
   "$BIN/x2t" "$WORK/$1.xml" > "$WORK/$1.log" 2>&1 || status=$?
   echo "exit=$status"
   grep -m3 -i "TypeError\|error code" "$WORK/$1.log" || true
+  if [ "$status" -ne 0 ] || [ ! -s "$2" ]; then
+    echo "no output from x2t; the last lines of its log:"
+    tail -n 12 "$WORK/$1.log" || true
+    return 1
+  fi
   ls -la "$2"
-  [ "$status" -eq 0 ] && [ -s "$2" ]
 }
 
-# Editors' binary format: document 0x1001, workbook 0x1002, presentation 0x1003.
-# Files: DOCX 0x0041, XLSX 0x0101, PPTX 0x0081, PDF 0x0201.
+
+# Editors' binary format: document 4097, workbook 4098, presentation 4099.
+# Files: DOCX 65, XLSX 257, PPTX 129, PDF 513.
 write_params doc2bin "$TEMPLATES/new.docx" "$WORK/Editor.bin" 4097
-convert doc2bin Editor.bin
+convert doc2bin "$WORK/Editor.bin"
 write_params bin2doc "$WORK/Editor.bin" "$WORK/out.docx" 65
-convert bin2doc out.docx
+convert bin2doc "$WORK/out.docx"
 write_params doc2pdf "$TEMPLATES/new.docx" "$WORK/out.pdf" 513
-convert doc2pdf out.pdf
+convert doc2pdf "$WORK/out.pdf"
 
 write_params xls2bin "$TEMPLATES/new.xlsx" "$WORK/EditorX.bin" 4098
-convert xls2bin EditorX.bin
+convert xls2bin "$WORK/EditorX.bin"
 write_params bin2xls "$WORK/EditorX.bin" "$WORK/out.xlsx" 257
-convert bin2xls out.xlsx
+convert bin2xls "$WORK/out.xlsx"
 
 write_params ppt2bin "$TEMPLATES/new.pptx" "$WORK/EditorP.bin" 4099
-convert ppt2bin EditorP.bin
+convert ppt2bin "$WORK/EditorP.bin"
 write_params bin2ppt "$WORK/EditorP.bin" "$WORK/out.pptx" 129
-convert bin2ppt out.pptx
+convert bin2ppt "$WORK/out.pptx"
 write_params ppt2pdf "$TEMPLATES/new.pptx" "$WORK/slide.pdf" 513
-convert ppt2pdf slide.pdf
+convert ppt2pdf "$WORK/slide.pdf"
 
 echo "== outputs"
 for file in out.docx out.xlsx out.pptx; do
-  unzip -l "$file" | tail -1
+  unzip -l "$WORK/$file" | tail -1
 done
-file out.pdf slide.pdf
+file "$WORK/out.pdf" "$WORK/slide.pdf"
