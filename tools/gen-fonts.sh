@@ -64,6 +64,10 @@ fi
 
 rm -rf "$OUT/core-fonts"
 cp -R "$STAGE" "$OUT/core-fonts"
+
+# The converter's font table lists every font file by the path it had here. tools/vendor-onlyoffice.sh
+# rewrites that prefix, so the prefix is written down next to the table.
+printf '%s\n' "$STAGE" > "$OUT/bin/font-paths.txt"
 rm -rf "$STAGE"
 
 echo "== generated =="
