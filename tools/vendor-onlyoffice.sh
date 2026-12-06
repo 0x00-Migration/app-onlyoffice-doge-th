@@ -19,6 +19,9 @@
 #   two script lines in the three editor index.html files (the app's integration script), one
 #   line of the document service's sources (where it loads axios from a folder this app does
 #   not have), and the version the document service reports (a placeholder in the sources).
+# - The editors' icon sprites for high-density screens are longer than an image this runtime's
+#   decoder can decode (more than 8192 pixels a side decodes to nothing), so each of them is
+#   reduced to the largest size of the same proportions within that (tools/shrink-sprites.ts).
 
 set -euo pipefail
 
@@ -76,7 +79,7 @@ copy_file() {
   cp "$src" "$dst"
 }
 
-echo "== [1/8] copying deb files into vendor/onlyoffice"
+echo "== [1/9] copying deb files into vendor/onlyoffice"
 
 # License metadata first (small, required for redistribution compliance).
 copy_file "$WWW/LICENSE.txt"     "$VEND/LICENSE.txt"
@@ -129,7 +132,14 @@ for loc in default zh-CN; do
   done
 done
 
-echo "== [2/8] fonts"
+echo "== [2/9] sprites of the editors"
+# On a high-density screen the editors' icons come from sprites longer than this runtime can
+# decode (the document editor's toolbar icons at 2x are 96x11136); without this step such a
+# screen shows the toolbars without icons.
+command -v bun >/dev/null 2>&1 || { echo "error: bun is needed to reduce the sprites" >&2; exit 1; }
+bun "$(dirname "$0")/shrink-sprites.ts" "$VEND/web-apps"
+
+echo "== [3/9] fonts"
 if [ -n "$FONTS" ]; then
   # CI-generated font artifacts are preferred: they contain the rendered
   # fonts/ cache + AllFonts.js/font_selection.bin so no allfontsgen run is
@@ -161,7 +171,7 @@ else
   warn "fonts artifacts dir not provided: fonts/, AllFonts.js and font_selection.bin are absent (expected for now)"
 fi
 
-echo "== [3/8] node_modules stand-in"
+echo "== [4/9] node_modules stand-in"
 # The document service loads `win-ca/api`, a library that feeds the Windows certificate store into
 # Node. Its native part is one the runtime of this app cannot load, and outside Windows it has nothing
 # to do, so a stand-in without a native part takes its place. The document service finds it here first:
@@ -205,7 +215,7 @@ winCaApi.forEach = (_der, done) => done(new Error('there is no Windows certifica
 module.exports = winCaApi
 EOF
 
-echo "== [4/8] writing VERSION"
+echo "== [5/9] writing VERSION"
 # VERSION records provenance so the vendor tree can be audited/rebuilt later.
 cat > "$VEND/VERSION" <<EOF
 Product: ONLYOFFICE Docs (documentserver)
@@ -220,7 +230,7 @@ Submodule commits:
 License: AGPL-3.0
 EOF
 
-echo "== [5/8] copying upstream server source into vendor/onlyoffice-server"
+echo "== [6/9] copying upstream server source into vendor/onlyoffice-server"
 # Copy upstream as-is, then prune everything that must not be vendored:
 # - node_modules / bun.lock / npm-shrinkwrap.json: we resolve deps ourselves
 #   from the repo root package.json; vendored lockfiles would shadow it.
@@ -273,7 +283,7 @@ rc=0
 diff -u --label "a/$DEFINES_REL" "$DEFINES_ORIG" --label "b/$DEFINES_REL" "$DEFINES" > "$PATCH" || rc=$?
 [ "$rc" -le 1 ] || { echo "error: diff failed for $DEFINES_REL" >&2; exit 1; }
 
-echo "== [6/8] generating boot-script patch"
+echo "== [7/9] generating boot-script patch"
 # Three script lines go into each desktop editor's index.html, so that the window runs the editor as
 # its page with this app's integration script in the same window:
 #   - at the start of <head>, one that keeps the messages the editor posts until the integration script
@@ -307,7 +317,7 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   [ "$rc" -le 1 ] || { echo "error: diff failed for $rel" >&2; exit 1; }
 done
 
-echo "== [7/8] verifying patches apply cleanly"
+echo "== [8/9] verifying patches apply cleanly"
 # Self-check: apply the generated patches to pristine copies. Guards against
 # silently shipping a patch that git apply will reject later.
 CHECKDIR=$(mktemp -d)
@@ -323,7 +333,7 @@ cp "$SRC_SERVER/Common/sources/utils.js" "$SRC_SERVER/Common/sources/commondefin
   exit 1
 }
 
-echo "== [8/8] size report"
+echo "== [9/9] size report"
 echo "-- total:"
 du -sh "$OUT"
 echo "-- top-level dirs:"

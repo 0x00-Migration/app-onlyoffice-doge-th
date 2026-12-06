@@ -286,23 +286,27 @@ const STATUS_FORCE_SAVE_ERROR = 7
 export async function reportSave(cacheDir: string, signingSecret: string, id: string, report: Loose, logger?: Loose): Promise<void> {
   const log = (level: string, text: string) => (logger ? logger[level](text) : console[level](`[backend] ${text}`))
   log('info', `save report for ${id}: status ${report.status}` + (report.url ? ` (${report.filetype || '?'})` : ''))
-  if (report.status === STATUS_SAVED || report.status === STATUS_SAVE_ERROR || report.status === STATUS_CLOSED_WITHOUT_CHANGES) {
-    sessionEnded(id)
+  const final = report.status === STATUS_SAVED || report.status === STATUS_SAVE_ERROR || report.status === STATUS_CLOSED_WITHOUT_CHANGES
+  // The session is over once this report has been dealt with: from then on the file on disk is the saved one,
+  // which is what the key of the next session is made from.
+  try {
+    if (report.status === STATUS_SAVE_ERROR || report.status === STATUS_FORCE_SAVE_ERROR) {
+      log('error', `document service could not save ${id}: ${JSON.stringify(report)}`)
+      return
+    }
+    if (report.status !== STATUS_SAVED && report.status !== STATUS_FORCE_SAVED) return
+    if (!report.url) return
+    const saved = storageFile(cacheDir, signingSecret, String(report.url))
+    if (!saved) {
+      log('error', `saved file of ${id} is not in the document service's storage: ${report.url}`)
+      return
+    }
+    const bytes = new Uint8Array(await fs.readFile(saved))
+    const meta = await store.replaceOriginal(id, bytes)
+    log('info', `${meta.title} saved (${bytes.byteLength} bytes)`)
+  } finally {
+    if (final) sessionEnded(id)
   }
-  if (report.status === STATUS_SAVE_ERROR || report.status === STATUS_FORCE_SAVE_ERROR) {
-    log('error', `document service could not save ${id}: ${JSON.stringify(report)}`)
-    return
-  }
-  if (report.status !== STATUS_SAVED && report.status !== STATUS_FORCE_SAVED) return
-  if (!report.url) return
-  const saved = storageFile(cacheDir, signingSecret, String(report.url))
-  if (!saved) {
-    log('error', `saved file of ${id} is not in the document service's storage: ${report.url}`)
-    return
-  }
-  const bytes = new Uint8Array(await fs.readFile(saved))
-  const meta = await store.replaceOriginal(id, bytes)
-  log('info', `${meta.title} saved (${bytes.byteLength} bytes)`)
 }
 
 /** Where a file DocService hands out under "/cache/files/..." is on disk, checked against the signature in the URL. */

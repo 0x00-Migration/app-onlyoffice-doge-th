@@ -20,8 +20,32 @@ let docPayload = null
 let editorReady = false
 let documentOpened = false
 let modified = false
+// What the backend knows this window by as one having the document open (sessions.ts).
+let holder = null
 // What is done once everything typed is in the document's file (close the window, go back to the list).
 let afterSave = null
+
+// The document is given back before the window goes on from it: the backend forgets this window, and the
+// session of the document ends with its last window — the next window to open the document waits for the
+// document's final save instead of joining the session that is ending, which the editor would refuse.
+function releaseDocument() {
+  const token = holder
+  holder = null
+  if (!documentId || !token) return
+  const url = `/api/documents/${encodeURIComponent(documentId)}/leave?holder=${encodeURIComponent(token)}`
+  // The page may be going away as this is sent: a beacon outlives it.
+  if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url)) return
+  fetch(url, { method: 'POST', keepalive: true }).catch(() => {})
+}
+
+function go(after) {
+  return () => {
+    releaseDocument()
+    after()
+  }
+}
+
+window.addEventListener('pagehide', releaseDocument)
 
 const message = document.createElement('p')
 message.id = 'editor-window-message'
@@ -137,6 +161,7 @@ function configuration({ document: meta, editor }) {
         review: true,
       },
     },
+    holder: editor.holder,
   }
 }
 
@@ -161,6 +186,17 @@ function takeOverDownloads() {
     const name = withExtension(docPayload.title, extension ? extension[1] : 'bin')
     saveDownload(url, name).catch((error) => say(`导出失败：${error.message}`))
   }
+}
+
+// From the moment the document is open, this runtime draws some of the icons that were on screen before
+// that (those of the menu on the left) as black squares. Taking the picture from every icon for a moment
+// and giving it back has them drawn properly; icons that appear later are drawn properly from the start.
+function redrawIcons() {
+  const icons = [...document.querySelectorAll('.icon.toolbar__icon')]
+  for (const icon of icons) icon.style.backgroundImage = 'none'
+  setTimeout(() => {
+    for (const icon of icons) icon.style.backgroundImage = ''
+  }, 80)
 }
 
 function saveNow() {
@@ -189,6 +225,7 @@ function onMessage(event) {
       break
     case 'onDocumentReady':
       say('')
+      redrawIcons()
       break
     case 'onDocumentStateChange':
       modified = msg.data === true
@@ -200,8 +237,8 @@ function onMessage(event) {
       break
     case 'onRequestClose':
       // The header's Back button, and the window menu's item to close the document.
-      if (backToList) leaveThen(() => (location.href = '/'))
-      else leaveThen(() => self.close())
+      if (backToList) leaveThen(go(() => (location.href = '/')))
+      else leaveThen(go(() => self.close()))
       break
     case 'onDownloadAs':
       // What the integrator asked for (the "downloadAs" command to the editor) comes back this way.
@@ -261,7 +298,7 @@ function leaveThen(after) {
 }
 
 self.on('beforeclose', () => {
-  leaveThen(() => self.close())
+  leaveThen(go(() => self.close()))
   return false
 })
 
@@ -281,7 +318,7 @@ onLaterRequests(async (request) => {
   try {
     await openDocumentWindow(doc)
   } catch {
-    leaveThen(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList })))
+    leaveThen(go(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList }))))
   }
 })
 
@@ -290,7 +327,7 @@ onLaterRequests(async (request) => {
 // its own; where the app has one window only, it takes this one's place once everything typed here is
 // in the document's file.
 registerActions({
-  showHere: (doc) => leaveThen(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList }))),
+  showHere: (doc) => leaveThen(go(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList })))),
 })
 
 // An editor's id is its window's number ("window-1048576"); anything else is not one of this app's.
@@ -335,6 +372,7 @@ async function main() {
     const loaded = configuration(await load())
     editorConfig = loaded.config
     docPayload = loaded.doc
+    holder = loaded.holder
     openInEditor()
   } catch (error) {
     say(`无法打开文档：${error.message}`)

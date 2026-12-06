@@ -2,7 +2,7 @@
 // The runtime brings the pages' same-origin requests here over the app's private socket.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import * as store from './store.ts'
-import { keyToOpen } from './sessions.ts'
+import { keyToOpen, releaseDocument } from './sessions.ts'
 import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
 
@@ -101,16 +101,24 @@ export function createShell() {
       if (action === 'open' && method === 'GET') {
         // What an editor window needs to open the document, in the shape of the integration config.
         const meta = await store.stat(id)
+        const opened = await keyToOpen(id)
         return sendJson(res, {
           document: meta,
           editor: {
             fileType: meta.ext,
-            key: await keyToOpen(id),
+            key: opened.key,
+            // What the window gives back when it closes the document (sessions.ts).
+            holder: opened.holder,
             title: meta.title,
             url: internalFileUrl(meta.id),
             callbackUrl: internalCallbackUrl(meta.id),
           },
         })
+      }
+      if (action === 'leave' && method === 'POST') {
+        // The window that opened the document is going away.
+        releaseDocument(id, query.get('holder'))
+        return sendJson(res, { ok: true })
       }
       if (action === '' && method === 'PUT') return sendJson(res, { document: await store.rename(id, (await readJson(req)).title) })
       if (action === '' && method === 'DELETE') {
