@@ -42,7 +42,7 @@ FONTS_FROM_HERE="../../../core-fonts"
 # that path into the tables. So the fonts are staged in a folder whose absolute path has exactly as many
 # characters as FONTS_FROM_HERE: the binary table can then be rewritten in place, the staged folder's
 # path giving way to the relative one without any byte moving.
-STAGE="/tmp/f$(date +%s%N | cut -c1-14)"
+STAGE="/tmp/f$(date +%s%N | cut -c1-13)"
 [ "${#STAGE}" -eq "${#FONTS_FROM_HERE}" ] || { echo "the staging folder's path is not as long as '$FONTS_FROM_HERE': $STAGE" >&2; exit 1; }
 mkdir "$STAGE"
 trap 'rm -rf "$STAGE" /tmp/f2t-ship*' EXIT
