@@ -24,6 +24,8 @@ let modified = false
 let holder = null
 // What is done once everything typed is in the document's file (close the window, go back to the list).
 let afterSave = null
+// The zoom of the presentation editor in percent, as it tells of it (watchSlides).
+let zoomPercent = 100
 
 // The document is given back before the window goes on from it: the backend forgets this window, and the
 // session of the document ends with its last window — the next window to open the document waits for the
@@ -179,13 +181,21 @@ async function saveDownload(url, suggestedName) {
 // saved where the user chooses instead.
 function takeOverDownloads() {
   const engine = window.AscCommon
-  if (!engine || typeof engine.getFile !== 'function') return
-  engine.getFile = (url) => {
-    // ".../output.pdf/output.pdf": the format is the extension of the file the service made.
+  if (!engine) return
+  const saveInstead = (url) => {
+    // ".../output.docx/<title>.docx": the format is the extension of the file the service made.
     const extension = new URL(url, location.href).pathname.match(/\.([a-z0-9]+)\/?$/i)
     const name = withExtension(docPayload.title, extension ? extension[1] : 'bin')
     saveDownload(url, name).catch((error) => say(`导出失败：${error.message}`))
   }
+  // The engine defines that function in a script it loads later (sdk-all.js), by plain assignment.
+  // So it is not replaced here — it is made a property that reads as this app's function whatever is
+  // assigned to it later; the engine's own assignment is answered by doing nothing.
+  Object.defineProperty(engine, 'getFile', {
+    configurable: true,
+    get: () => saveInstead,
+    set: () => {},
+  })
 }
 
 // From the moment the document is open, this runtime draws some of the icons that were on screen before
@@ -197,6 +207,49 @@ function redrawIcons() {
   setTimeout(() => {
     for (const icon of icons) icon.style.backgroundImage = ''
   }, 80)
+}
+
+// The presentation editor draws each slide into a canvas of its own and copies that into the view. On a screen
+// with two device pixels per CSS pixel that canvas is a large one (2701x1581), and this runtime stops accepting
+// what is drawn on it once the page has had its fill: after some ten redraws in a row — a longer text typed into
+// a placeholder — the slide is shown empty, and stays empty, since every redraw goes on ending the same way.
+// Each copy into the view is looked at: an empty one has the editor draw the slide into a canvas of another size
+// and back (the zoom, which is put back), and draw again by taking the last step back and forward, which leaves
+// the presentation as it is.
+function watchSlides() {
+  const canvas = document.getElementById('id_viewer')
+  const context = canvas && canvas.getContext && canvas.getContext('2d')
+  const editor = window.Asc && window.Asc.editor
+  if (!context || !editor || typeof editor.Undo !== 'function') return
+  const copy = context.drawImage
+  const probe = document.createElement('canvas')
+  probe.width = 1
+  probe.height = 1
+  const probeContext = probe.getContext('2d')
+  let busy = false
+  context.drawImage = function (page, ...rest) {
+    const drawn = copy.call(this, page, ...rest)
+    if (!busy && page && page.width > 1000 && rest.length === 8) {
+      busy = true
+      setTimeout(() => {
+        try {
+          // The middle of the canvas is on the slide, which is never transparent.
+          probeContext.clearRect(0, 0, 1, 1)
+          probeContext.drawImage(page, page.width >> 1, page.height >> 1, 1, 1, 0, 0, 1, 1)
+          if (probeContext.getImageData(0, 0, 1, 1).data[3] === 0) {
+            editor.zoom(zoomPercent + 1)
+            editor.zoom(zoomPercent)
+            editor.Undo()
+            editor.Redo()
+          }
+        } catch {
+          // Nothing can be done about it here; the next slide typed is drawn properly.
+        }
+        busy = false
+      }, 0)
+    }
+    return drawn
+  }
 }
 
 function saveNow() {
@@ -226,6 +279,10 @@ function onMessage(event) {
     case 'onDocumentReady':
       say('')
       redrawIcons()
+      if (location.pathname.includes('/presentationeditor/')) watchSlides()
+      break
+    case 'asc_onZoomChange':
+      if (msg.data && typeof msg.data.percent === 'number') zoomPercent = msg.data.percent
       break
     case 'onDocumentStateChange':
       modified = msg.data === true
@@ -350,6 +407,11 @@ document.exitFullscreen = async function () {
   fullScreen = false
   self.requestState('normal')
   document.dispatchEvent(new Event('fullscreenchange'))
+}
+// The slide show leaves full screen under the old names of that function (Common.Utils.cancelFullscreen
+// looks for these and none other): without them a window stays in full screen once the show is over.
+for (const name of ['cancelFullScreen', 'webkitCancelFullScreen', 'mozCancelFullScreen', 'msExitFullscreen']) {
+  document[name] = document.exitFullscreen
 }
 self.on('state', ({ state }) => {
   if (state !== 'fullscreen' && fullScreen) {

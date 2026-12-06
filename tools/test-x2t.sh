@@ -51,7 +51,7 @@ convert() {
   local status=0
   "$BIN/x2t" "$WORK/$1.xml" > "$WORK/$1.log" 2>&1 || status=$?
   echo "exit=$status"
-  grep -m3 -i "TypeError\|error code" "$WORK/$1.log" || true
+  grep -m3 -i "TypeError\|error code\|Can't load fontfile" "$WORK/$1.log" || true
   if [ "$status" -ne 0 ] || [ ! -s "$2" ]; then
     echo "no output from x2t; its log:"
     head -n 40 "$WORK/$1.log" || true
@@ -70,6 +70,28 @@ write_params bin2doc "$WORK/Editor.bin" "$WORK/out.docx" 65
 convert bin2doc "$WORK/out.docx"
 write_params doc2pdf "$TEMPLATES/new.docx" "$WORK/out.pdf" 513
 convert doc2pdf "$WORK/out.pdf"
+
+# A PDF is of no use without its text: the PDF writer loads the font files by the paths of the font
+# table, and where it cannot find them it draws nothing (the page has the tables' lines and no letters).
+# The document of fixtures/pdf-text has three lines of Latin text in the fonts the package ships and a
+# line of Chinese; the PDF made of it is read back with pdftotext, as any PDF reader reads it.
+command -v pdftotext >/dev/null 2>&1 || { echo "pdftotext (poppler-utils) is needed to read the PDF back" >&2; exit 2; }
+write_params text2pdf "$HERE/fixtures/pdf-text/text.docx" "$WORK/text.pdf" 513
+convert text2pdf "$WORK/text.pdf"
+PDF_TEXT="$(pdftotext "$WORK/text.pdf" - 2>/dev/null || true)"
+for expected in "quick brown fox" "0123456789" "PDF text check 2026"; do
+  if printf '%s' "$PDF_TEXT" | grep -q "$expected"; then
+    echo "the PDF has the text: $expected"
+  else
+    echo "the PDF does not have the text: $expected"
+    exit 1
+  fi
+done
+if printf '%s' "$PDF_TEXT" | grep -q "中文"; then
+  echo "the PDF has the Chinese text"
+else
+  echo "note: the Chinese text was not read back from the PDF"
+fi
 
 write_params xls2bin "$TEMPLATES/new.xlsx" "$WORK/EditorX.bin" 8194
 convert xls2bin "$WORK/EditorX.bin"
@@ -103,7 +125,7 @@ save_from_changes() {
   local status=0
   "$BIN/x2t" "$WORK/$1.xml" > "$WORK/$1.log" 2>&1 || status=$?
   echo "exit=$status"
-  grep -m3 -i "TypeError\|error code" "$WORK/$1.log" || true
+  grep -m3 -i "TypeError\|error code\|Can't load fontfile" "$WORK/$1.log" || true
   if [ "$status" -ne 0 ] || [ ! -s "$work/result/output.xlsx" ]; then
     echo "the changes were not saved; the last lines of x2t's log:"
     tail -n 12 "$WORK/$1.log" || true
