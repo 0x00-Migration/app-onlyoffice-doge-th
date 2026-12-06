@@ -1,9 +1,17 @@
 // Document list (the "shell"): create, import, open in an editor window, rename, export, delete.
-import { open } from 'acde:open'
+//
+// Every document is edited in a window of its own, so the list stays at hand and one document can be
+// open in two windows at once. A window of this app starts as this page: a window opened for a request
+// (see documents.js) goes on from here to what was asked for.
 import { window as self } from 'acde:window'
 import { editorUrl } from './editor-url.js'
+import { documentOf, importFile, openDocumentWindow } from './documents.js'
 
 const KIND_LABEL = { docx: '文档', xlsx: '表格', pptx: '演示文稿' }
+
+// How long a window waits for the request it may have been opened for, and for the rest of a burst of
+// requests (files opened together from the file manager).
+const REQUEST_WAIT_MS = 300
 
 const status = document.querySelector('#status')
 const rows = document.querySelector('#document-rows')
@@ -19,6 +27,8 @@ const deleteText = document.querySelector('#delete-text')
 let documents = []
 let renaming = null
 let deleting = null
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function api(path, options) {
   const response = await fetch(path, options)
@@ -97,6 +107,18 @@ async function refresh() {
   render()
 }
 
+let showingList = false
+
+async function showList() {
+  showingList = true
+  try {
+    await refresh()
+    say(`共 ${documents.length} 个文档`)
+  } catch (error) {
+    say(`加载文档列表失败：${error.message}`)
+  }
+}
+
 async function createDocument(kind) {
   say(`正在新建${KIND_LABEL[kind]}…`)
   try {
@@ -114,25 +136,29 @@ async function createDocument(kind) {
   }
 }
 
-async function importFile(file) {
+// A file from the "从本机导入" button.
+async function importChosen(file) {
   say(`正在导入 ${file.name}…`)
   try {
-    const { document } = await api(`/api/documents/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })
+    const doc = await importFile(file)
     await refresh()
-    say(`已导入 ${document.title}`)
-    return document
+    say(`已导入 ${doc.title}`)
+    return doc
   } catch (error) {
     say(`导入 ${file.name} 失败：${error.message}`)
     return null
   }
 }
 
+// The document in a window of its own. Where this app has one window only — it is run on its own,
+// without a desktop — the document takes the place of the list, and the editor's Back button leads here.
 async function openDocument(doc) {
   say(`正在打开 ${doc.title}…`)
   try {
-    await open('onlyoffice', { kind: 'edit-document', id: doc.id, editor: doc.kind }, { parent: self.id })
+    await openDocumentWindow(doc)
+    say(`已在新窗口打开 ${doc.title}`)
   } catch (error) {
-    say(`打开 ${doc.title} 失败：${error.message}`)
+    location.href = editorUrl(doc.id, doc.kind, { back: true })
   }
 }
 
@@ -205,32 +231,73 @@ document.querySelector('#new-pptx').addEventListener('click', () => createDocume
 document.querySelector('#import').addEventListener('click', () => importInput.click())
 importInput.addEventListener('change', async () => {
   for (const file of importInput.files) {
-    const doc = await importFile(file)
+    const doc = await importChosen(file)
     if (doc) await openDocument(doc)
   }
   importInput.value = ''
 })
 search.addEventListener('input', render)
 
-// Another window of this app asks this one to show something. A document opens in an editor page;
-// a file from the file manager is imported first and then opened.
-self.on('request', async (request) => {
-  if (request.kind === 'edit-document' && typeof request.id === 'string') {
-    location.href = editorUrl(request.id, request.editor)
-  } else if (request.kind === 'open-file' && request.handle && request.handle.kind === 'file') {
-    const file = await request.handle.getFile()
-    const doc = await importFile(file)
-    if (doc) location.href = editorUrl(doc.id, doc.kind)
-  }
+// What the system or another app asks this app to show: a document (edit-document), or a file from the
+// file manager (open-file), which is imported first. It reaches the window of this app that has been
+// open the longest — this one while the list is up, since the list is where the app starts.
+//
+// A window that shows nothing yet — it was opened for this very request — goes on to show what was
+// asked for, unless several things were asked for at once: then it becomes the list, and each goes to
+// a window of its own.
+let noteRequest = () => {}
+const requested = new Promise((resolve) => {
+  noteRequest = resolve
+})
+const requests = []
+let handling = false
+
+self.on('request', (request) => {
+  noteRequest()
+  requests.push(request)
+  if (!handling) handleRequests()
 })
 
-async function main() {
+async function handleRequests() {
+  handling = true
   try {
-    await refresh()
-    say(`共 ${documents.length} 个文档`)
-  } catch (error) {
-    say(`加载文档列表失败：${error.message}`)
+    while (requests.length > 0) {
+      const docs = []
+      let failure = ''
+      for (;;) {
+        for (const request of requests.splice(0)) {
+          try {
+            const doc = await documentOf(request)
+            if (doc) docs.push(doc)
+          } catch (error) {
+            failure = `导入失败：${error.message}`
+          }
+        }
+        if (requests.length > 0) continue
+        // A window that shows nothing yet waits a moment for what may have been asked together.
+        if (showingList || docs.length === 0) break
+        await pause(REQUEST_WAIT_MS)
+        if (requests.length === 0) break
+      }
+      if (failure) say(failure)
+      if (docs.length === 1 && !showingList) {
+        location.href = editorUrl(docs[0].id, docs[0].kind)
+        return
+      }
+      if (!showingList) await showList()
+      if (failure) say(failure)
+      for (const doc of docs) await openDocument(doc)
+    }
+  } finally {
+    handling = false
   }
+}
+
+async function main() {
+  // A window opened for a request gets it as soon as the handler above is registered; the list is not
+  // loaded in such a window.
+  if (await Promise.race([requested.then(() => true), pause(REQUEST_WAIT_MS)])) return
+  await showList()
 }
 
 main()

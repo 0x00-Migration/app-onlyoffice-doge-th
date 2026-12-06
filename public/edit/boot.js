@@ -6,16 +6,21 @@
 // page and this script plays DocsAPI's part in the same window: when the editor announces itself it is
 // given the document to open, and the editor's messages are answered.
 import { window as self } from 'acde:window'
+import { editorUrl } from '../editor-url.js'
+import { documentOf, onLaterRequests, openDocumentWindow } from '../documents.js'
 
 const params = new URLSearchParams(location.search)
 const documentId = params.get('doc')
+// In a session with one window only the editor was shown in place of the document list: Back leads there.
+const backToList = params.get('back') === '1'
 
 let editorConfig = null
 let docPayload = null
 let editorReady = false
 let documentOpened = false
 let modified = false
-let leaveWhenSaved = false
+// What is done once everything typed is in the document's file (close the window, go back to the list).
+let afterSave = null
 
 const message = document.createElement('p')
 message.id = 'editor-window-message'
@@ -52,18 +57,23 @@ async function load() {
   return body
 }
 
-// Every window is one editor of its own, so that two windows on one document show as two people.
-function userOfThisWindow() {
-  const label = String(self.id)
-  // The editors ask the app for the picture of a user who has none; a picture made here spares them that.
+const COLOURS = ['#446795', '#8e44ad', '#16a085', '#c0392b', '#d35400', '#2c3e50', '#7f8c8d', '#27ae60']
+
+// Every window is one editor of its own, so that two windows on one document show as two people. An
+// editor is known from the number of its window alone: so each window can tell the editors about the
+// others, and all of them agree on who is who.
+function editorOfWindow(number) {
+  let hash = 0
+  for (const digit of String(number)) hash = (hash * 31 + digit.charCodeAt(0)) >>> 0
+  // The editors ask about the picture of an editor who has none; a picture made here spares them that.
   const picture =
     `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">` +
-    `<rect width="40" height="40" rx="20" fill="#446795"/>` +
-    `<text x="20" y="27" font-family="sans-serif" font-size="20" font-weight="600" fill="#fff" text-anchor="middle">${label}</text>` +
+    `<rect width="40" height="40" rx="20" fill="${COLOURS[hash % COLOURS.length]}"/>` +
+    `<text x="20" y="27" font-family="sans-serif" font-size="20" font-weight="600" fill="#fff" text-anchor="middle">${10 + (hash % 90)}</text>` +
     `</svg>`
   return {
-    id: `window-${label}`,
-    name: `窗口 ${label}`,
+    id: `window-${number}`,
+    name: `编辑者 ${10 + (hash % 90)}`,
     image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(picture)}`,
   }
 }
@@ -91,7 +101,7 @@ function configuration({ document: meta, editor }) {
       canRequestSharingSettings: false,
       canBackToFolder: false,
       canMakeActionLink: false,
-      user: userOfThisWindow(),
+      user: editorOfWindow(self.id),
       customization: {
         about: true,
         feedback: false,
@@ -167,13 +177,16 @@ function onMessage(event) {
       break
     case 'onDocumentStateChange':
       modified = msg.data === true
-      if (!modified && leaveWhenSaved) {
-        leaveWhenSaved = false
-        self.close()
+      if (!modified && afterSave) {
+        const done = afterSave
+        afterSave = null
+        done()
       }
       break
     case 'onRequestClose':
-      leave()
+      // The header's Back button, and the window menu's item to close the document.
+      if (backToList) leaveThen(() => (location.href = '/'))
+      else leaveThen(() => self.close())
       break
     case 'onDownloadAs':
       saveToComputer(msg.data.url, nameWithExtension(docPayload.doc.title, msg.data.fileType)).catch((error) =>
@@ -186,11 +199,15 @@ function onMessage(event) {
     case 'onError':
       say(`编辑器出错：${msg.data && (msg.data.description || msg.data.eventName || '')}`)
       break
-    case 'onRequestUsers':
-      // The editors ask about users when a name or picture is to be shown; this app knows the editor of
-      // this window, and tells them about the one they asked for if it is that one.
-      tellEditor('setUsers', { c: msg.data && msg.data.c, users: [editorConfig.config.user] })
+    case 'onRequestUsers': {
+      // The editors ask about editors by their id — the one who selected text, wrote a comment — and
+      // answer with a list for mentioning people; there is no such list here, every editor is a window.
+      const data = msg.data || {}
+      const asked = Array.isArray(data.id) ? data.id : [data.id]
+      const editors = data.c === 'info' ? asked.filter((id) => typeof id === 'string').map(editorOfId).filter(Boolean) : []
+      tellEditor('setUsers', { c: data.c, users: editors })
       break
+    }
     case 'onRequestHistory':
     case 'onRequestHistoryData':
     case 'onRequestHistoryClose':
@@ -210,26 +227,53 @@ function onMessage(event) {
   }
 }
 
-// Everything typed goes into the document's file before the window goes away.
-function leave() {
+// Everything typed goes into the document's file before the window goes on to something else.
+function leaveThen(after) {
+  if (afterSave) return
   if (!modified) {
-    self.close()
+    after()
     return
   }
   say('正在保存…')
-  leaveWhenSaved = true
+  afterSave = after
   saveNow()
   setTimeout(() => {
-    if (!leaveWhenSaved) return
-    leaveWhenSaved = false
-    say('保存还没有完成，请稍后再关闭窗口。')
+    if (afterSave !== after) return
+    afterSave = null
+    say('保存还没有完成，请稍后再试。')
   }, 20000)
 }
 
 self.on('beforeclose', () => {
-  leave()
+  leaveThen(() => self.close())
   return false
 })
+
+// The document list may be closed while editors are open; the window of this app that has been open
+// the longest then is an editor, and that is where what the system or another app asks this app to
+// show arrives. It goes to a window of its own; where there is only one window, it takes this one's
+// place once everything typed here is saved. The request this window itself was opened for is not one
+// of them (see onLaterRequests).
+onLaterRequests(async (request) => {
+  let doc = null
+  try {
+    doc = await documentOf(request)
+  } catch (error) {
+    say(`导入失败：${error.message}`)
+  }
+  if (!doc) return
+  try {
+    await openDocumentWindow(doc)
+  } catch {
+    leaveThen(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList })))
+  }
+})
+
+// An editor's id is its window's number ("window-1048576"); anything else is not one of this app's.
+function editorOfId(id) {
+  const match = /^window-(\d{1,16})$/.exec(id)
+  return match ? editorOfWindow(match[1]) : null
+}
 
 // The runtime has no Fullscreen API: a window goes full screen as a window state instead. The
 // presentation's slide show asks the page for full screen, so that is answered with the window state.

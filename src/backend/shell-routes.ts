@@ -2,6 +2,7 @@
 // The runtime brings the pages' same-origin requests here over the app's private socket.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import * as store from './store.ts'
+import { keyToOpen } from './sessions.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
 
 const MAX_BODY_BYTES = 200 * 1024 * 1024
@@ -98,7 +99,7 @@ export function createShell() {
           document: meta,
           editor: {
             fileType: meta.ext,
-            key: await store.fileKey(id),
+            key: await keyToOpen(id),
             title: meta.title,
             url: internalFileUrl(meta.id),
             callbackUrl: internalCallbackUrl(meta.id),

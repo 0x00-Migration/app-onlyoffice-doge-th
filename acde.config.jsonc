@@ -22,7 +22,7 @@
     "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   ],
   // requests: the private requests this app accepts. The list window opens an editor window with
-  // open('onlyoffice', { kind: 'edit-document', id }).
+  // open('onlyoffice', { kind: 'edit-document', id }, { newWindow: true }).
   "requests": ["edit-document"],
   "schemes": [],
   "services": [],
@@ -33,5 +33,15 @@
   // list page, vendor/ ONLYOFFICE's files (the editors, the converter, the fonts, the document service's
   // sources) and node_modules the libraries the document service needs at run time. The scripts in
   // public/ stay in the app itself: the runtime serves them at the app root, as it does with any app.
-  "backend": { "entry": "server.ts", "port": 3000, "files": ["web", "vendor", "node_modules"] }
+  //
+  // lifetime "app": one backend for all the windows, left running by reloads and navigations (the
+  // default, "window", gives every window a backend of its own and restarts it on each navigation).
+  // The document service lives in the backend: editors in two windows share a document only through
+  // one document service, and it must not go away when a window goes from the list to an editor.
+  "backend": {
+    "entry": "server.ts",
+    "port": 3000,
+    "lifetime": "app",
+    "files": ["web", "vendor", "node_modules"],
+  },
 }

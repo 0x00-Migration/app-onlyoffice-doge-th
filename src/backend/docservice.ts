@@ -17,6 +17,7 @@ import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import { INTERNAL_HOST, PAGE_ORIGIN, isInternalUrl, parseInternalUrl } from './urls.ts'
 import * as store from './store.ts'
+import { sessionEnded } from './sessions.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -278,12 +279,16 @@ const STATUS_FORCE_SAVED = 6
 const STATUS_FORCE_SAVE_ERROR = 7
 
 /**
- * What DocService reports about a document: a save (2) or a forced save (6) carries the saved file,
- * which becomes the document's file from now on.
+ * What DocService reports about a document. A save (2) or a forced save (6) carries the saved file,
+ * which becomes the document's file from now on. A save (2), a failed save (3) and "closed without
+ * changes" (4) each come after the last editor has left: the editing session is over.
  */
 export async function reportSave(cacheDir: string, signingSecret: string, id: string, report: Loose, logger?: Loose): Promise<void> {
   const log = (level: string, text: string) => (logger ? logger[level](text) : console[level](`[backend] ${text}`))
   log('info', `save report for ${id}: status ${report.status}` + (report.url ? ` (${report.filetype || '?'})` : ''))
+  if (report.status === STATUS_SAVED || report.status === STATUS_SAVE_ERROR || report.status === STATUS_CLOSED_WITHOUT_CHANGES) {
+    sessionEnded(id)
+  }
   if (report.status === STATUS_SAVE_ERROR || report.status === STATUS_FORCE_SAVE_ERROR) {
     log('error', `document service could not save ${id}: ${JSON.stringify(report)}`)
     return

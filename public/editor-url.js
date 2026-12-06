@@ -6,7 +6,13 @@ const EDITOR_PAGE = {
   pptx: 'presentationeditor',
 }
 
-export function editorUrl(id, kind) {
+/**
+ * @param {string} id document of the store
+ * @param {string} kind docx, xlsx or pptx
+ * @param {{ back?: boolean }} [options] `back`: the editor's Back button leads to the document list in
+ *   this window, for a session that has one window only
+ */
+export function editorUrl(id, kind, options = {}) {
   const page = EDITOR_PAGE[kind] || EDITOR_PAGE.docx
   const params = new URLSearchParams({
     doc: id,
@@ -15,5 +21,6 @@ export function editorUrl(id, kind) {
     parentOrigin: location.origin,
     lang: navigator.language || 'en',
   })
+  if (options.back) params.set('back', '1')
   return `/web-apps/apps/${page}/main/index.html?${params}`
 }
