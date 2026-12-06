@@ -272,16 +272,18 @@ diff -u --label "a/$DEFINES_REL" "$DEFINES_ORIG" --label "b/$DEFINES_REL" "$DEFI
 [ "$rc" -le 1 ] || { echo "error: diff failed for $DEFINES_REL" >&2; exit 1; }
 
 echo "== [6/8] generating boot-script patch"
-# Two script lines go into each desktop editor's index.html, so that the window runs the editor as its
-# page with this app's integration script in the same window (public/edit/boot.js):
-#   - one at the start of <head> that keeps the messages the editor posts until the script below has
-#     loaded (the editor could announce itself earlier);
-#   - the integration script itself, at the end of the page.
+# Three script lines go into each desktop editor's index.html, so that the window runs the editor as
+# its page with this app's integration script in the same window:
+#   - at the start of <head>, one that keeps the messages the editor posts until the integration script
+#     has loaded (the editor could announce itself earlier), and the app's compatibility script
+#     (public/edit/compat.js), which has to be in place before any of the editor's scripts runs;
+#   - the integration script itself (public/edit/boot.js), at the end of the page.
 # They are captured as a unified diff, so they can be reviewed and re-applied.
 BOOT_LINE='<script type="module" src="/edit/boot.js"></script>'
+COMPAT_LINE='<script src="/edit/compat.js"></script>'
 KEEP_LINE='<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>'
 # Shell quoting inside awk programs is avoided by keeping the programs in variables.
-ADD_KEEP='{ print } !kept && index($0, "<head>") > 0 { print keep; kept = 1 }'
+ADD_KEEP='{ print } !kept && index($0, "<head>") > 0 { print keep; print compat; kept = 1 }'
 ADD_BOOT='index($0, "</body>") > 0 && !done { print boot; done = 1 } { print }'
 PATCH="$VPATCH/0001-editor-page-boot-script.patch"
 : > "$PATCH"
@@ -291,10 +293,10 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   [ -f "$src" ] || { warn "index.html missing for $e, patch incomplete"; continue; }
   grep -q '<head>' "$src" || { echo "error: $src has no <head> tag to add the keeping script to" >&2; exit 1; }
   if grep -q '</body>' "$src"; then
-    awk -v keep="$KEEP_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" > "$dst.tmp"
+    awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" > "$dst.tmp"
   else
     # Malformed HTML without a body close tag: the boot line goes at the end of the file instead.
-    { awk -v keep="$KEEP_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
+    { awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
   fi
   mv "$dst.tmp" "$dst"
   rel="web-apps/apps/$e/main/index.html"

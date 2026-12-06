@@ -30,11 +30,11 @@ echo "first font in the converter's table: $(grep -m1 -o '"[^"]*ASC.ttf"' "$BIN/
 cd "$BIN"
 TEMPLATES="$DS/document-templates/new/default"
 
-# write_params <name> <file from> <file to> <format number>
+# write_params <name> <file from> <file to> <format number> [opened with its saved changes: true]
 write_params() {
   cat > "$WORK/$1.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
-<TaskQueueDataConvert xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><m_sKey>$1</m_sKey><m_sFileFrom>$2</m_sFileFrom><m_sFileTo>$3</m_sFileTo><m_sTitle></m_sTitle><m_nFormatTo>$4</m_nFormatTo><m_bIsPDFA>false</m_bIsPDFA><m_nCsvTxtEncoding xsi:nil="true" /><m_nCsvDelimiter xsi:nil="true" /><m_nCsvDelimiterChar xsi:nil="true" /><m_bPaid>false</m_bPaid><m_bEmbeddedFonts>false</m_bEmbeddedFonts><m_bFromChanges>false</m_bFromChanges><m_sFontDir>$FONTS</m_sFontDir><m_sThemeDir>$DS/sdkjs/slide/themes</m_sThemeDir><m_nLcid>1033</m_nLcid><m_oTimestamp>2026-12-06T12:00:00.000Z</m_oTimestamp><m_bIsNoBase64>true</m_bIsNoBase64><m_sConvertToOrigin>false</m_sConvertToOrigin><m_sJsonParams xsi:nil="true" /></TaskQueueDataConvert>
+<TaskQueueDataConvert xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><m_sKey>$1</m_sKey><m_sFileFrom>$2</m_sFileFrom><m_sFileTo>$3</m_sFileTo><m_sTitle></m_sTitle><m_nFormatTo>$4</m_nFormatTo><m_bIsPDFA>false</m_bIsPDFA><m_nCsvTxtEncoding xsi:nil="true" /><m_nCsvDelimiter xsi:nil="true" /><m_nCsvDelimiterChar xsi:nil="true" /><m_bPaid>false</m_bPaid><m_bEmbeddedFonts>false</m_bEmbeddedFonts><m_bFromChanges>${5:-false}</m_bFromChanges><m_sFontDir>$FONTS</m_sFontDir><m_sThemeDir>$DS/sdkjs/slide/themes</m_sThemeDir><m_nLcid>1033</m_nLcid><m_oTimestamp>2026-12-06T12:00:00.000Z</m_oTimestamp><m_bIsNoBase64>true</m_bIsNoBase64><m_sConvertToOrigin>false</m_sConvertToOrigin><m_sJsonParams xsi:nil="true" /></TaskQueueDataConvert>
 XML
 }
 
@@ -55,26 +55,62 @@ convert() {
 }
 
 
-# Editors' binary format: document 4097, workbook 4098, presentation 4099.
+# The editors' binary form of a document is what the document service asks the converter for when a
+# document is opened, and what it hands back to save one: document 8193, workbook 8194, presentation 8195.
 # Files: DOCX 65, XLSX 257, PPTX 129, PDF 513.
-write_params doc2bin "$TEMPLATES/new.docx" "$WORK/Editor.bin" 4097
+write_params doc2bin "$TEMPLATES/new.docx" "$WORK/Editor.bin" 8193
 convert doc2bin "$WORK/Editor.bin"
 write_params bin2doc "$WORK/Editor.bin" "$WORK/out.docx" 65
 convert bin2doc "$WORK/out.docx"
 write_params doc2pdf "$TEMPLATES/new.docx" "$WORK/out.pdf" 513
 convert doc2pdf "$WORK/out.pdf"
 
-write_params xls2bin "$TEMPLATES/new.xlsx" "$WORK/EditorX.bin" 4098
+write_params xls2bin "$TEMPLATES/new.xlsx" "$WORK/EditorX.bin" 8194
 convert xls2bin "$WORK/EditorX.bin"
 write_params bin2xls "$WORK/EditorX.bin" "$WORK/out.xlsx" 257
 convert bin2xls "$WORK/out.xlsx"
 
-write_params ppt2bin "$TEMPLATES/new.pptx" "$WORK/EditorP.bin" 4099
+write_params ppt2bin "$TEMPLATES/new.pptx" "$WORK/EditorP.bin" 8195
 convert ppt2bin "$WORK/EditorP.bin"
 write_params bin2ppt "$WORK/EditorP.bin" "$WORK/out.pptx" 129
 convert bin2ppt "$WORK/out.pptx"
 write_params ppt2pdf "$TEMPLATES/new.pptx" "$WORK/slide.pdf" 513
 convert ppt2pdf "$WORK/slide.pdf"
+
+# Saving a document is the converter opening the editors' binary form of it together with the changes
+# the editors sent, and writing the file. fixtures/save-from-changes holds the changes this app's
+# spreadsheet editor sent when a number was typed into cell D1 of a workbook, in the folder layout the
+# document service makes for the converter. (The font table matters here: with one whose font files
+# cannot be found, the converter fails to apply the changes of a workbook.)
+FIXTURES="$(cd "$(dirname "$0")" && pwd)/fixtures/save-from-changes"
+
+# save_from_changes <name> <changes file, relative to the fixtures folder>
+save_from_changes() {
+  echo "== save from changes ($1)"
+  local work="$WORK/save-$1"
+  mkdir -p "$work/source/changes" "$work/result"
+  cp "$FIXTURES/workbook.xlsx" "$work/source/workbook.xlsx"
+  write_params "$1-to-bin" "$FIXTURES/workbook.xlsx" "$work/source/Editor.bin" 8194
+  convert "$1-to-bin" "$work/source/Editor.bin" || return 1
+  cp "$FIXTURES/$2" "$work/source/changes/"
+  write_params "$1" "$work/source/Editor.bin" "$work/result/output.xlsx" 257 true
+  local status=0
+  "$BIN/x2t" "$WORK/$1.xml" > "$WORK/$1.log" 2>&1 || status=$?
+  echo "exit=$status"
+  grep -m3 -i "TypeError\|error code" "$WORK/$1.log" || true
+  if [ "$status" -ne 0 ] || [ ! -s "$work/result/output.xlsx" ]; then
+    echo "the changes were not saved; the last lines of x2t's log:"
+    tail -n 12 "$WORK/$1.log" || true
+    return 1
+  fi
+  if unzip -p "$work/result/output.xlsx" xl/worksheets/sheet1.xml | grep -q 'r="D1"'; then
+    echo "cell D1, typed in the editor, is in the saved file"
+  else
+    echo "cell D1, typed in the editor, is not in the saved file"
+    return 1
+  fi
+}
+save_from_changes text changes/changes0.json
 
 echo "== outputs"
 for file in out.docx out.xlsx out.pptx; do

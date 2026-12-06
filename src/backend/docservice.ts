@@ -54,7 +54,7 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
   await fs.mkdir(filesDir, { recursive: true })
 
   const port = Number(process.env.PORT) || 3000
-  const x2t = await converterBinary(packageRoot)
+  const converter = await findConverter(packageRoot)
 
   // DocService reads its configuration with node-config: defaults from its own config folder, and
   // everything that depends on where this app is installed from NODE_CONFIG.
@@ -103,12 +103,13 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     },
     FileConverter: {
       converter: {
-        x2tPath: x2t,
+        x2tPath: converter.binary,
         fontDir: fontsDir,
         presentationThemesDir: path.join(packageRoot, 'sdkjs', 'slide', 'themes'),
-        // The converter's font table names the fonts relative to its working directory (see
-        // tools/vendor-onlyoffice.sh), so it is started from its own directory.
-        spawnOptions: { cwd: path.dirname(x2t) },
+        // The converter's font table names the fonts relative to the converter directory of the package
+        // (see tools/vendor-onlyoffice.sh), so it is started from there — on a Mac too, where the
+        // converter itself is a development one kept elsewhere.
+        spawnOptions: { cwd: converter.directory },
       },
     },
     wopi: { enable: false },
@@ -142,7 +143,7 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     app.use(express.static(path.join(backendRoot, 'web'), { index: 'index.html' }))
   })
 
-  console.log(`[backend] document service ready on port ${port}; converter ${x2t}`)
+  console.log(`[backend] document service ready on port ${port}; converter ${converter.binary}`)
   return { server: docService.server, cacheDir }
 }
 
@@ -187,22 +188,30 @@ async function runDocService(
   }
 }
 
+interface Converter {
+  binary: string
+  /** Where the converter is started: its font table names the fonts relative to this directory. */
+  directory: string
+}
+
 // Linux x86_64 is what the app ships for, so the converter is the one in the package. On a Mac it is
 // ONLYOFFICE Desktop Editors' converter, kept outside the repository; it is only for development.
-async function converterBinary(packageRoot: string): Promise<string> {
-  const shipped = path.join(packageRoot, 'server', 'FileConverter', 'bin', 'x2t')
-  if (process.platform !== 'darwin') return shipped
+async function findConverter(packageRoot: string): Promise<Converter> {
+  const directory = path.join(packageRoot, 'server', 'FileConverter', 'bin')
+  const shipped = path.join(directory, 'x2t')
+  if (process.platform !== 'darwin') return { binary: shipped, directory }
   const development = path.join(os.homedir(), '.onlyoffice-dopame-dev', 'macos-converter')
   const binary = path.join(development, 'x2t')
   if (!existsSync(binary)) {
     throw new Error(`no converter on this Mac: ONLYOFFICE Desktop Editors' one is expected at ${binary} (see README, local development)`)
   }
-  // Its renderer configuration names the editors' engine files; they are the vendored ones.
+  // The converter reads its renderer configuration from its own directory. Here it names the package's
+  // engine files and font table, in place of those of ONLYOFFICE Desktop Editors.
   const settings = [
     '<Settings>',
     `<file>${path.join(packageRoot, 'sdkjs', 'common', 'Native', 'native.js')}</file>`,
     `<file>${path.join(packageRoot, 'sdkjs', 'common', 'Native', 'jquery_native.js')}</file>`,
-    `<allfonts>${path.join(packageRoot, 'server', 'FileConverter', 'bin', 'AllFonts.js')}</allfonts>`,
+    `<allfonts>${path.join(directory, 'AllFonts.js')}</allfonts>`,
     `<file>${path.join(packageRoot, 'web-apps', 'vendor', 'xregexp', 'xregexp-all-min.js')}</file>`,
     `<sdkjs>${path.join(packageRoot, 'sdkjs')}</sdkjs>`,
     `<dictionaries>${path.join(packageRoot, 'dictionaries')}</dictionaries>`,
@@ -211,7 +220,7 @@ async function converterBinary(packageRoot: string): Promise<string> {
   ].join('\n')
   const configFile = path.join(development, 'DoctRenderer.config')
   if (!existsSync(configFile) || (await fs.readFile(configFile, 'utf8')) !== settings) await fs.writeFile(configFile, settings)
-  return binary
+  return { binary, directory }
 }
 
 /**
