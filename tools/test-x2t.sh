@@ -11,12 +11,16 @@ ROOT="${1:?usage: test-x2t.sh <unpacked package root> <output directory of gen-f
 GEN="${2:?usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>}"
 DS="$ROOT/var/www/onlyoffice/documentserver"
 
-# The arrangement of the app's package: the converter with its libraries, and the fonts three levels up.
+# The arrangement of the app's package: the converter with its libraries, the fonts three levels up, and
+# next to them the editors' engine and the libraries of the editors' apps, which the converter's renderer
+# loads (its configuration names them relative to the converter directory).
 WORK="$(mktemp -d)"
 SHIP="$WORK/ship"
 BIN="$SHIP/server/FileConverter/bin"
 FONTS="$SHIP/core-fonts"
-mkdir -p "$BIN" "$FONTS"
+mkdir -p "$BIN" "$FONTS" "$SHIP/server"
+ln -s "$DS/sdkjs" "$SHIP/sdkjs"
+ln -s "$DS/web-apps" "$SHIP/web-apps"
 cp -R "$DS/server/FileConverter/bin/." "$BIN/"
 rm -f "$BIN/docbuilder"
 cp -R "$GEN/core-fonts/." "$FONTS/"
