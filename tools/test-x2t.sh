@@ -10,6 +10,8 @@ set -euo pipefail
 ROOT="${1:?usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>}"
 GEN="${2:?usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>}"
 DS="$ROOT/var/www/onlyoffice/documentserver"
+# The folder of this script, taken before the converter's directory becomes the working directory.
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # The arrangement of the app's package: the converter with its libraries, the fonts three levels up, and
 # next to them the editors' engine and the libraries of the editors' apps, which the converter's renderer
@@ -33,14 +35,6 @@ echo "first font in the converter's table: $(grep -m1 -o '"[^"]*ASC.ttf"' "$BIN/
 
 cd "$BIN"
 TEMPLATES="$DS/document-templates/new/default"
-
-# What the converter finds where it runs: printed, so that a failure on another machine can be read.
-echo "converter directory: $BIN"
-ls -la "$SHIP" | sed -n '2,40p'
-ls "$SHIP/sdkjs" | tr '\n' ' '; echo
-for f in x2t libdoctrenderer.so DoctRenderer.config AllFonts.js; do
-  if cmp -s "$DS/server/FileConverter/bin/$f" "$BIN/$f" 2>/dev/null; then echo "$f: as in the package"; else echo "$f: $([ -f "$BIN/$f" ] && echo present, different from the package || echo MISSING)"; fi
-done
 
 # write_params <name> <file from> <file to> <format number> [opened with its saved changes: true]
 write_params() {
@@ -94,7 +88,7 @@ convert ppt2pdf "$WORK/slide.pdf"
 # spreadsheet editor sent when a number was typed into cell D1 of a workbook, in the folder layout the
 # document service makes for the converter. (The font table matters here: with one whose font files
 # cannot be found, the converter fails to apply the changes of a workbook.)
-FIXTURES="$(cd "$(dirname "$0")" && pwd)/fixtures/save-from-changes"
+FIXTURES="$HERE/fixtures/save-from-changes"
 
 # save_from_changes <name> <changes file, relative to the fixtures folder>
 save_from_changes() {
