@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the Linux x2t of the ONLYOFFICE Docs package on the conversions the app relies on, with the
 # font tables made by gen-fonts.sh: docx/xlsx/pptx to the editors' binary format and back, and to PDF.
-# For a Linux x86_64 machine (a GitHub Actions runner); it proves the converter and the font tables
-# work together before they ship.
+# For a Linux x86_64 machine (a GitHub Actions runner): it proves the converter and the font tables
+# work together in the arrangement the app ships them in.
 #
 # Usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>
 set -euo pipefail
@@ -10,36 +10,31 @@ set -euo pipefail
 ROOT="${1:?usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>}"
 GEN="${2:?usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>}"
 DS="$ROOT/var/www/onlyoffice/documentserver"
-BIN="$DS/server/FileConverter/bin"
 
-# The converter reads its font table from its own directory.
-cp "$GEN/bin/AllFonts.js" "$GEN/bin/font_selection.bin" "$BIN/"
-
-# It is started from a directory of its own, as the app starts it from the app's data directory.
+# The arrangement of the app's package: the converter with its libraries, and the fonts three levels up.
 WORK="$(mktemp -d)"
-cd "$WORK"
-TEMPLATES="$DS/document-templates/new/default"
+SHIP="$WORK/ship"
+BIN="$SHIP/server/FileConverter/bin"
+FONTS="$SHIP/core-fonts"
+mkdir -p "$BIN" "$FONTS"
+cp -R "$DS/server/FileConverter/bin/." "$BIN/"
+rm -f "$BIN/docbuilder"
+cp -R "$GEN/core-fonts/." "$FONTS/"
+cp "$GEN/bin/font_selection.bin" "$BIN/"
 
-# try_pdf <description> <directory to start from>
-try_pdf() {
-  echo "== PDF export: $1"
-  local status=0
-  (cd "$2" && "$BIN/x2t" ppt2pdf.xml > "$WORK/pdf.log" 2>&1) || status=$?
-  echo "exit=$status"
-  grep -m3 -i "error\|TypeError" "$WORK/pdf.log" || true
-  if [ "$status" -eq 0 ] && [ -s "$WORK/slide.pdf" ]; then
-    file "$WORK/slide.pdf"
-    return 0
-  fi
-  rm -f "$WORK/slide.pdf"
-  return 1
-}
+# The converter's font table names the fonts by the path they had on the machine that made the table.
+# They are made relative to the converter's working directory, which the app sets to this directory.
+sed "s|$(cat "$GEN/bin/font-paths.txt")|../../../core-fonts|g" "$GEN/bin/AllFonts.js" > "$BIN/AllFonts.js"
+echo "first font in the converter's table: $(grep -m1 -o '"[^"]*ASC.ttf"' "$BIN/AllFonts.js")"
+
+cd "$BIN"
+TEMPLATES="$DS/document-templates/new/default"
 
 # write_params <name> <file from> <file to> <format number>
 write_params() {
-  cat > "$1.xml" <<XML
+  cat > "$WORK/$1.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
-<TaskQueueDataConvert xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><m_sKey>$1</m_sKey><m_sFileFrom>$2</m_sFileFrom><m_sFileTo>$3</m_sFileTo><m_sTitle></m_sTitle><m_nFormatTo>$4</m_nFormatTo><m_bIsPDFA>false</m_bIsPDFA><m_nCsvTxtEncoding xsi:nil="true" /><m_nCsvDelimiter xsi:nil="true" /><m_nCsvDelimiterChar xsi:nil="true" /><m_bPaid>false</m_bPaid><m_bEmbeddedFonts>false</m_bEmbeddedFonts><m_bFromChanges>false</m_bFromChanges><m_sFontDir>$GEN/core-fonts</m_sFontDir><m_sThemeDir>$DS/sdkjs/slide/themes</m_sThemeDir><m_nLcid>1033</m_nLcid><m_oTimestamp>2026-12-06T12:00:00.000Z</m_oTimestamp><m_bIsNoBase64>true</m_bIsNoBase64><m_sConvertToOrigin>false</m_sConvertToOrigin><m_sJsonParams xsi:nil="true" /></TaskQueueDataConvert>
+<TaskQueueDataConvert xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><m_sKey>$1</m_sKey><m_sFileFrom>$2</m_sFileFrom><m_sFileTo>$3</m_sFileTo><m_sTitle></m_sTitle><m_nFormatTo>$4</m_nFormatTo><m_bIsPDFA>false</m_bIsPDFA><m_nCsvTxtEncoding xsi:nil="true" /><m_nCsvDelimiter xsi:nil="true" /><m_nCsvDelimiterChar xsi:nil="true" /><m_bPaid>false</m_bPaid><m_bEmbeddedFonts>false</m_bEmbeddedFonts><m_bFromChanges>false</m_bFromChanges><m_sFontDir>$FONTS</m_sFontDir><m_sThemeDir>$DS/sdkjs/slide/themes</m_sThemeDir><m_nLcid>1033</m_nLcid><m_oTimestamp>2026-12-06T12:00:00.000Z</m_oTimestamp><m_bIsNoBase64>true</m_bIsNoBase64><m_sConvertToOrigin>false</m_sConvertToOrigin><m_sJsonParams xsi:nil="true" /></TaskQueueDataConvert>
 XML
 }
 
@@ -47,8 +42,9 @@ XML
 convert() {
   echo "== $1"
   local status=0
-  "$BIN/x2t" "$1.xml" || status=$?
+  "$BIN/x2t" "$WORK/$1.xml" > "$WORK/$1.log" 2>&1 || status=$?
   echo "exit=$status"
+  grep -m3 -i "TypeError\|error code" "$WORK/$1.log" || true
   ls -la "$2"
   [ "$status" -eq 0 ] && [ -s "$2" ]
 }
@@ -71,20 +67,8 @@ write_params ppt2bin "$TEMPLATES/new.pptx" "$WORK/EditorP.bin" 4099
 convert ppt2bin EditorP.bin
 write_params bin2ppt "$WORK/EditorP.bin" "$WORK/out.pptx" 129
 convert bin2ppt out.pptx
-
-# Exporting PDF runs the renderer inside x2t, which reads more of its surroundings. It is started
-# from several directories to learn which arrangement it needs.
 write_params ppt2pdf "$TEMPLATES/new.pptx" "$WORK/slide.pdf" 513
-try_pdf "from a scratch directory" "$WORK" || true
-try_pdf "from the converter's own directory" "$BIN" || true
-cp "$BIN/font_selection.bin" "$BIN/AllFonts.js" "$WORK/"
-try_pdf "from a scratch directory holding the font tables too" "$WORK" || true
-echo "== direct mode (in out font_selection.bin)"
-status=0
-"$BIN/x2t" "$TEMPLATES/new.docx" "$WORK/direct.pdf" "$BIN/font_selection.bin" > "$WORK/direct.log" 2>&1 || status=$?
-echo "exit=$status"
-grep -m3 -i "error\|TypeError" "$WORK/direct.log" || true
-ls -la "$WORK/direct.pdf" 2>/dev/null || echo "no direct.pdf"
+convert ppt2pdf slide.pdf
 
 echo "== outputs"
 for file in out.docx out.xlsx out.pptx; do
