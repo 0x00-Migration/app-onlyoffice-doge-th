@@ -19,8 +19,8 @@ SHIP="$WORK/ship"
 BIN="$SHIP/server/FileConverter/bin"
 FONTS="$SHIP/core-fonts"
 mkdir -p "$BIN" "$FONTS" "$SHIP/server"
-ln -s "$DS/sdkjs" "$SHIP/sdkjs"
-ln -s "$DS/web-apps" "$SHIP/web-apps"
+cp -R "$DS/sdkjs" "$SHIP/sdkjs"
+cp -R "$DS/web-apps" "$SHIP/web-apps"
 cp -R "$DS/server/FileConverter/bin/." "$BIN/"
 rm -f "$BIN/docbuilder"
 cp -R "$GEN/core-fonts/." "$FONTS/"
@@ -33,6 +33,14 @@ echo "first font in the converter's table: $(grep -m1 -o '"[^"]*ASC.ttf"' "$BIN/
 
 cd "$BIN"
 TEMPLATES="$DS/document-templates/new/default"
+
+# What the converter finds where it runs: printed, so that a failure on another machine can be read.
+echo "converter directory: $BIN"
+ls -la "$SHIP" | sed -n '2,40p'
+ls "$SHIP/sdkjs" | tr '\n' ' '; echo
+for f in x2t libdoctrenderer.so DoctRenderer.config AllFonts.js; do
+  if cmp -s "$DS/server/FileConverter/bin/$f" "$BIN/$f" 2>/dev/null; then echo "$f: as in the package"; else echo "$f: $([ -f "$BIN/$f" ] && echo present, different from the package || echo MISSING)"; fi
+done
 
 # write_params <name> <file from> <file to> <format number> [opened with its saved changes: true]
 write_params() {
@@ -51,8 +59,8 @@ convert() {
   echo "exit=$status"
   grep -m3 -i "TypeError\|error code" "$WORK/$1.log" || true
   if [ "$status" -ne 0 ] || [ ! -s "$2" ]; then
-    echo "no output from x2t; the last lines of its log:"
-    tail -n 12 "$WORK/$1.log" || true
+    echo "no output from x2t; its log:"
+    head -n 40 "$WORK/$1.log" || true
     return 1
   fi
   ls -la "$2"
