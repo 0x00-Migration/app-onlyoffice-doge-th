@@ -34,10 +34,14 @@ jobs:
           tar -xf data.tar.xz
       - name: Generate font tables
         run: bash tools/gen-fonts.sh /tmp/onlyoffice /tmp/out $FONT_FAMILIES
-      - name: Convert with the Linux x2t
-        run: bash tools/test-x2t.sh /tmp/onlyoffice /tmp/out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: editor-fonts
           path: /tmp/out
           retention-days: 14
+      # The conversions keep going in the same step; a failure here is reported but does not cost the fonts.
+      - name: Convert with the Linux x2t
+        run: bash tools/test-x2t.sh /tmp/onlyoffice /tmp/out
+      - name: Report the outcome
+        if: failure()
+        run: echo "::warning::the Linux x2t test failed; see the log of the previous step"

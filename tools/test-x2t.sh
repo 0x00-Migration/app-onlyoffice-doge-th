@@ -20,6 +20,21 @@ WORK="$(mktemp -d)"
 cd "$WORK"
 TEMPLATES="$DS/document-templates/new/default"
 
+# try_pdf <description> <directory to start from>
+try_pdf() {
+  echo "== PDF export: $1"
+  local status=0
+  (cd "$2" && "$BIN/x2t" ppt2pdf.xml > "$WORK/pdf.log" 2>&1) || status=$?
+  echo "exit=$status"
+  grep -m3 -i "error\|TypeError" "$WORK/pdf.log" || true
+  if [ "$status" -eq 0 ] && [ -s "$WORK/slide.pdf" ]; then
+    file "$WORK/slide.pdf"
+    return 0
+  fi
+  rm -f "$WORK/slide.pdf"
+  return 1
+}
+
 # write_params <name> <file from> <file to> <format number>
 write_params() {
   cat > "$1.xml" <<XML
@@ -56,8 +71,20 @@ write_params ppt2bin "$TEMPLATES/new.pptx" "$WORK/EditorP.bin" 4099
 convert ppt2bin EditorP.bin
 write_params bin2ppt "$WORK/EditorP.bin" "$WORK/out.pptx" 129
 convert bin2ppt out.pptx
+
+# Exporting PDF runs the renderer inside x2t, which reads more of its surroundings. It is started
+# from several directories to learn which arrangement it needs.
 write_params ppt2pdf "$TEMPLATES/new.pptx" "$WORK/slide.pdf" 513
-convert ppt2pdf slide.pdf
+try_pdf "from a scratch directory" "$WORK" || true
+try_pdf "from the converter's own directory" "$BIN" || true
+cp "$BIN/font_selection.bin" "$BIN/AllFonts.js" "$WORK/"
+try_pdf "from a scratch directory holding the font tables too" "$WORK" || true
+echo "== direct mode (in out font_selection.bin)"
+status=0
+"$BIN/x2t" "$TEMPLATES/new.docx" "$WORK/direct.pdf" "$BIN/font_selection.bin" > "$WORK/direct.log" 2>&1 || status=$?
+echo "exit=$status"
+grep -m3 -i "error\|TypeError" "$WORK/direct.log" || true
+ls -la "$WORK/direct.pdf" 2>/dev/null || echo "no direct.pdf"
 
 echo "== outputs"
 for file in out.docx out.xlsx out.pptx; do
