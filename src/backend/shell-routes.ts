@@ -3,6 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import * as store from './store.ts'
 import { keyToOpen } from './sessions.ts'
+import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
 
 const MAX_BODY_BYTES = 200 * 1024 * 1024
@@ -91,6 +92,11 @@ export function createShell() {
       if (action === 'file' && method === 'GET') {
         const { meta, bytes } = await store.readOriginal(id)
         return sendFile(res, bytes, meta.title, MIME_BY_EXT[meta.ext] || 'application/octet-stream')
+      }
+      if (action === 'text' && method === 'GET') {
+        // The document as plain text, read from the file itself (ooxml.ts): for the assistant to read.
+        const { meta, bytes } = await store.readOriginal(id)
+        return sendJson(res, { document: meta, text: textOfFile(meta.ext, bytes) })
       }
       if (action === 'open' && method === 'GET') {
         // What an editor window needs to open the document, in the shape of the integration config.

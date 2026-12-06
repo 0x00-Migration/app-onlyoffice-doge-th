@@ -6,8 +6,9 @@
 // page and this script plays DocsAPI's part in the same window: when the editor announces itself it is
 // given the document to open, and the editor's messages are answered.
 import { window as self } from 'acde:window'
+import { registerActions } from '../actions.js'
 import { editorUrl } from '../editor-url.js'
-import { documentOf, onLaterRequests, openDocumentWindow } from '../documents.js'
+import { documentOf, onLaterRequests, openDocumentWindow, saveToComputer, withExtension } from '../documents.js'
 
 const params = new URLSearchParams(location.search)
 const documentId = params.get('doc')
@@ -31,9 +32,11 @@ message.style.cssText =
   'background:#c0392b;color:#fff;font:14px/1.5 system-ui,sans-serif;max-width:80vw'
 document.body.append(message)
 
-function say(text) {
+// What this script has to say is shown at the top of the window, in red when something went wrong.
+function say(text, kind = 'error') {
   message.textContent = text
   message.hidden = !text
+  message.style.background = kind === 'info' ? 'rgba(44, 62, 80, 0.94)' : '#c0392b'
 }
 
 function tellEditor(command, data) {
@@ -128,7 +131,9 @@ function configuration({ document: meta, editor }) {
         fillForms: true,
         modifyContentControl: true,
         modifyFilter: true,
-        print: true,
+        // Printing has the editor open a PDF of the document in another frame of the page, which this
+        // runtime keeps from it; "下载为 → PDF" makes the same file.
+        print: false,
         review: true,
       },
     },
@@ -136,17 +141,26 @@ function configuration({ document: meta, editor }) {
 }
 
 // A file the document service made (a PDF or a copy to download) is saved where the user chooses.
-async function saveToComputer(url, suggestedName) {
+async function saveDownload(url, suggestedName) {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`读取导出文件失败（HTTP ${response.status}）`)
-  const handle = await window.showSaveFilePicker({ suggestedName })
-  const writable = await handle.createWritable()
-  await writable.write(await response.blob())
-  await writable.close()
+  const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), suggestedName)
+  say(saved ? `已导出 ${saved}` : '已取消导出', 'info')
 }
 
-function nameWithExtension(name, extension) {
-  return name.replace(/\.[^.]+$/, '') + '.' + extension
+// The editor's "Download as" (its File menu) has the engine make the file and then save it the way a
+// browser is made to: a hidden frame is sent to the file's address. This runtime has no download from
+// a frame — nothing would arrive — so the engine's one function for it is replaced, and the file is
+// saved where the user chooses instead.
+function takeOverDownloads() {
+  const engine = window.AscCommon
+  if (!engine || typeof engine.getFile !== 'function') return
+  engine.getFile = (url) => {
+    // ".../output.pdf/output.pdf": the format is the extension of the file the service made.
+    const extension = new URL(url, location.href).pathname.match(/\.([a-z0-9]+)\/?$/i)
+    const name = withExtension(docPayload.title, extension ? extension[1] : 'bin')
+    saveDownload(url, name).catch((error) => say(`导出失败：${error.message}`))
+  }
 }
 
 function saveNow() {
@@ -170,6 +184,7 @@ function onMessage(event) {
   switch (msg.event) {
     case 'onAppReady':
       editorReady = true
+      takeOverDownloads()
       openInEditor()
       break
     case 'onDocumentReady':
@@ -189,7 +204,8 @@ function onMessage(event) {
       else leaveThen(() => self.close())
       break
     case 'onDownloadAs':
-      saveToComputer(msg.data.url, nameWithExtension(docPayload.doc.title, msg.data.fileType)).catch((error) =>
+      // What the integrator asked for (the "downloadAs" command to the editor) comes back this way.
+      saveDownload(msg.data.url, withExtension(docPayload.title, msg.data.fileType)).catch((error) =>
         say(`导出失败：${error.message === undefined ? error : error.message}`),
       )
       break
@@ -267,6 +283,14 @@ onLaterRequests(async (request) => {
   } catch {
     leaveThen(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList })))
   }
+})
+
+// What the assistant and other agents can ask of this app (actions.js) reaches the window of this app
+// that has been open the longest, which may be this one. A document asked for is shown in a window of
+// its own; where the app has one window only, it takes this one's place once everything typed here is
+// in the document's file.
+registerActions({
+  showHere: (doc) => leaveThen(() => (location.href = editorUrl(doc.id, doc.kind, { back: backToList }))),
 })
 
 // An editor's id is its window's number ("window-1048576"); anything else is not one of this app's.

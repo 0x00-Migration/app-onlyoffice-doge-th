@@ -4,8 +4,9 @@
 // open in two windows at once. A window of this app starts as this page: a window opened for a request
 // (see documents.js) goes on from here to what was asked for.
 import { window as self } from 'acde:window'
+import { registerActions } from './actions.js'
 import { editorUrl } from './editor-url.js'
-import { documentOf, importFile, openDocumentWindow } from './documents.js'
+import { api, createDocument, documentOf, fileNameOf, importFile, openDocumentWindow, saveToComputer } from './documents.js'
 
 const KIND_LABEL = { docx: '文档', xlsx: '表格', pptx: '演示文稿' }
 
@@ -29,13 +30,6 @@ let renaming = null
 let deleting = null
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function api(path, options) {
-  const response = await fetch(path, options)
-  const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.error || `请求失败（HTTP ${response.status}）`)
-  return body
-}
 
 // State changes are written out as text, so that they can be read by anyone who cannot see the screen.
 function say(text) {
@@ -119,14 +113,10 @@ async function showList() {
   }
 }
 
-async function createDocument(kind) {
+async function newDocument(kind) {
   say(`正在新建${KIND_LABEL[kind]}…`)
   try {
-    const { document } = await api('/api/documents', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, locale: navigator.language }),
-    })
+    const { document } = await createDocument(kind)
     await refresh()
     say(`已新建 ${document.title}`)
     return document
@@ -167,16 +157,24 @@ async function exportDocument(doc) {
   try {
     const response = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/file`)
     if (!response.ok) throw new Error(`读取文件失败（HTTP ${response.status}）`)
-    const bytes = await response.blob()
-    const handle = await window.showSaveFilePicker({ suggestedName: doc.title })
-    const writable = await handle.createWritable()
-    await writable.write(bytes)
-    await writable.close()
-    say(`已导出 ${doc.title}`)
+    const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), fileNameOf(doc))
+    say(saved ? `已导出 ${saved}` : '已取消导出')
   } catch (error) {
-    say(error.name === 'AbortError' ? '已取消导出' : `导出 ${doc.title} 失败：${error.message}`)
+    say(`导出 ${doc.title} 失败：${error.message}`)
   }
 }
+
+// What the assistant and other agents can ask of this app (actions.js). This window shows a document in
+// place only where the app has one window; and it shows the list, which is brought up to date when an
+// action changed it.
+registerActions({
+  showHere: (doc) => {
+    location.href = editorUrl(doc.id, doc.kind, { back: true })
+  },
+  changed: () => {
+    if (showingList) refresh().catch(() => {})
+  },
+})
 
 function startRename(doc) {
   renaming = doc
@@ -225,9 +223,9 @@ document.querySelector('#delete-confirm').addEventListener('click', async () => 
 })
 document.querySelector('#delete-cancel').addEventListener('click', () => deleteDialog.close())
 
-document.querySelector('#new-docx').addEventListener('click', () => createDocument('docx'))
-document.querySelector('#new-xlsx').addEventListener('click', () => createDocument('xlsx'))
-document.querySelector('#new-pptx').addEventListener('click', () => createDocument('pptx'))
+document.querySelector('#new-docx').addEventListener('click', () => newDocument('docx'))
+document.querySelector('#new-xlsx').addEventListener('click', () => newDocument('xlsx'))
+document.querySelector('#new-pptx').addEventListener('click', () => newDocument('pptx'))
 document.querySelector('#import').addEventListener('click', () => importInput.click())
 importInput.addEventListener('change', async () => {
   for (const file of importInput.files) {
