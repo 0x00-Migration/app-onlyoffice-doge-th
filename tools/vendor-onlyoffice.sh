@@ -138,6 +138,8 @@ if [ -n "$FONTS" ]; then
   copy_dir "$FONTS/fonts"      "$VEND"                # rendered font cache served at /fonts
   copy_file "$FONTS/sdkjs/common/AllFonts.js" "$VEND/sdkjs/common/AllFonts.js"
   copy_dir "$FONTS/sdkjs/common/Images" "$VEND/sdkjs/common"  # merge overlay
+  # The presentation themes, made from their sources by the same run (each theme's script and thumbnails).
+  [ -d "$FONTS/sdkjs/slide/themes" ] && copy_dir "$FONTS/sdkjs/slide/themes" "$VEND/sdkjs/slide"
   copy_file "$FONTS/bin/AllFonts.js"        "$VEND/server/FileConverter/bin/AllFonts.js"
   copy_file "$FONTS/bin/font_selection.bin" "$VEND/server/FileConverter/bin/font_selection.bin"
   # The converter's font table lists the fonts by the path they had on the machine that made the table

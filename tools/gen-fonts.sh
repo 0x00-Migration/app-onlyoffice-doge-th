@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Generates the font tables ONLYOFFICE's editors and converter read, from the fonts bundled with
-# ONLYOFFICE Docs 10.0.0:
+# ONLYOFFICE Docs 10.0.0, and the themes of the presentation editor:
 #   sdkjs/common/AllFonts.js   the editors' font table
 #   fonts/                     the font files the editors download (served at /fonts/)
-#   sdkjs/common/Images/       font thumbnails
+#   sdkjs/common/Images/       font thumbnails, and the thumbnails of the presentation themes
 #   bin/AllFonts.js            the converter's (x2t) font table, needed to export PDF
 #   bin/font_selection.bin     the converter's font selection
 #   core-fonts/                the same font families, for x2t to read when converting
+#   sdkjs/slide/themes/        the presentation themes: their sources, and what allthemesgen makes of them
 #
-# The generator (allfontsgen) is a Linux x86_64 program that ships in the package, so this runs on
-# Linux x86_64 only (a GitHub Actions runner, for example). Its output is committed, so nothing has to
-# be generated when the app is built.
+# The generators (allfontsgen, allthemesgen) are Linux x86_64 programs that ship in the package, so
+# this runs on Linux x86_64 only (a GitHub Actions runner, for example). The output is committed, so
+# nothing has to be generated when the app is built.
 #
 # Usage: gen-fonts.sh <unpacked package root> <output directory> <font family directory>...
 #        <unpacked package root> is the deb unpacked twice (ar then tar): it contains var/www/onlyoffice.
@@ -70,5 +71,23 @@ cp -R "$STAGE" "$OUT/core-fonts"
 printf '%s\n' "$STAGE" > "$OUT/bin/font-paths.txt"
 rm -rf "$STAGE"
 
+# ---- presentation themes ----
+# The package's themes for presentations are sources only (sdkjs/slide/themes/src/*.pptx). Its install
+# script turns them into what the presentation editor shows — each theme's script
+# (themes/<theme>/themes.js) and its thumbnails (sdkjs/common/Images/themes) — with allthemesgen, which
+# drives the converter. The same three runs are made here, into the output of this script.
+ALLTHEMESGEN="$DS/server/tools/allthemesgen"
+[ -x "$ALLTHEMESGEN" ] || { echo "missing $ALLTHEMESGEN" >&2; exit 1; }
+THEMES="$OUT/sdkjs/slide/themes"
+mkdir -p "$THEMES"
+cp -R "$DS/sdkjs/slide/themes/." "$THEMES/"
+"$ALLTHEMESGEN" --converter-dir="$BIN" --src="$THEMES" --output="$OUT/sdkjs/common/Images"
+"$ALLTHEMESGEN" --converter-dir="$BIN" --src="$THEMES" --output="$OUT/sdkjs/common/Images" --postfix="ios" --params="280,224"
+"$ALLTHEMESGEN" --converter-dir="$BIN" --src="$THEMES" --output="$OUT/sdkjs/common/Images" --postfix="android" --params="280,224"
+
 echo "== generated =="
 du -sh "$OUT/fonts" "$OUT/core-fonts" "$OUT/sdkjs/common/AllFonts.js" "$OUT/sdkjs/common/Images" "$OUT/bin" 2>/dev/null
+echo "== presentation themes =="
+du -sh "$THEMES" "$OUT/sdkjs/common/Images/themes" 2>/dev/null || true
+ls "$THEMES" | awk 'NR<=8 { printf "%s ", $1 } END { print "" }'
+

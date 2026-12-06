@@ -1,8 +1,9 @@
 name: Editor fonts
 
-# Generates the editors' and converter's font tables from ONLYOFFICE Docs 10.0.0 on a Linux x86_64
-# machine (allfontsgen is Linux only), and proves the Linux converter works with them. The result is
-# committed to the repository; it is started by hand and never runs on a push.
+# Generates the editors' and converter's font tables and the presentation editor's themes from
+# ONLYOFFICE Docs 10.0.0 on a Linux x86_64 machine (allfontsgen and allthemesgen are Linux only), and
+# proves the Linux converter works with them. The result is committed to the repository; it is started
+# by hand and never runs on a push.
 on: workflow_dispatch
 
 permissions:
