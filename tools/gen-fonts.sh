@@ -38,16 +38,29 @@ cp "$DS/core-fonts/ASC.ttf" "$STAGE/"
 # allfontsgen loads libicuuc, libgraphics and libkernel from the converter's bin directory.
 export LD_LIBRARY_PATH="$BIN${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# --use-system=false keeps the runner's own system fonts out, so the tables depend on the package alone.
-"$GEN" \
-  --input="$STAGE" \
-  --allfonts-web="$OUT/sdkjs/common/AllFonts.js" \
-  --allfonts="$OUT/bin/AllFonts.js" \
-  --images="$OUT/sdkjs/common/Images" \
-  --selection="$OUT/bin/font_selection.bin" \
-  --output-web="$OUT/fonts" \
-  --use-system="false" \
-  --use-system-user-fonts="false"
+# It writes into existing folders: the thumbnails start from the package's own image folder.
+mkdir -p "$OUT/bin" "$OUT/fonts" "$OUT/sdkjs/common/Images"
+cp -R "$DS/sdkjs/common/Images/." "$OUT/sdkjs/common/Images/"
+
+generate() {
+  "$GEN" \
+    --input="$STAGE" \
+    --allfonts-web="$OUT/sdkjs/common/AllFonts.js" \
+    --allfonts="$OUT/bin/AllFonts.js" \
+    --images="$OUT/sdkjs/common/Images" \
+    --selection="$OUT/bin/font_selection.bin" \
+    --output-web="$OUT/fonts" \
+    "$@"
+}
+
+# --use-system=false keeps the machine's own system fonts out, so the tables depend on the package
+# alone; the vendor's own script uses true, which is tried next if that fails.
+if ! generate --use-system="false" --use-system-user-fonts="false"; then
+  echo "allfontsgen failed without system fonts; trying the vendor's settings" >&2
+  echo "== libraries ==" >&2
+  ldd "$GEN" >&2 || true
+  generate --use-system="true" --use-system-user-fonts="false"
+fi
 
 rm -rf "$OUT/core-fonts"
 cp -R "$STAGE" "$OUT/core-fonts"
