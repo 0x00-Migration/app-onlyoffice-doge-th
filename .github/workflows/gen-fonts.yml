@@ -27,9 +27,10 @@ jobs:
           echo "$PACKAGE_SHA256  /tmp/onlyoffice.deb" | sha256sum -c -
       - name: Unpack
         run: |
+          # A .deb is an ar archive holding data.tar.xz (GNU tar alone cannot read it).
           mkdir -p /tmp/onlyoffice
           cd /tmp/onlyoffice
-          tar -xf /tmp/onlyoffice.deb
+          ar x /tmp/onlyoffice.deb
           tar -xf data.tar.xz
       - name: Generate font tables
         run: bash tools/gen-fonts.sh /tmp/onlyoffice /tmp/out $FONT_FAMILIES
