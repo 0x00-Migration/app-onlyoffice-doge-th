@@ -1,0 +1,42 @@
+name: Editor fonts
+
+# Generates the editors' and converter's font tables from ONLYOFFICE Docs 10.0.0 on a Linux x86_64
+# machine (allfontsgen is Linux only), and proves the Linux converter works with them. The result is
+# committed to the repository; it is started by hand and never runs on a push.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  fonts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PACKAGE_URL: https://github.com/ONLYOFFICE/DocumentServer/releases/download/v10.0.0/onlyoffice-documentserver_amd64.deb
+      PACKAGE_SHA256: c841776e56f4987d38516f5718d7b87b89263436178a03a4bee29fd748a11c20
+      # Western fonts with the usual metric-compatible substitutes, and the Chinese font families of the package.
+      FONT_FAMILIES: liberation crosextra caladea dejavu opensans openoffice freefont ubuntu-font-family wqy-zenhei droid arphic-ukai
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download ONLYOFFICE Docs 10.0.0
+        run: |
+          curl -fsSL --retry 3 -o /tmp/onlyoffice.deb "$PACKAGE_URL"
+          echo "$PACKAGE_SHA256  /tmp/onlyoffice.deb" | sha256sum -c -
+      - name: Unpack
+        run: |
+          mkdir -p /tmp/onlyoffice
+          cd /tmp/onlyoffice
+          tar -xf /tmp/onlyoffice.deb
+          tar -xf data.tar.xz
+      - name: Generate font tables
+        run: bash tools/gen-fonts.sh /tmp/onlyoffice /tmp/out $FONT_FAMILIES
+      - name: Convert with the Linux x2t
+        run: bash tools/test-x2t.sh /tmp/onlyoffice /tmp/out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: editor-fonts
+          path: /tmp/out
+          retention-days: 14
