@@ -1,13 +1,15 @@
 {
   "$schema": "./acde.config.schema.json",
-  // ONLYOFFICE Docs for Dopame OS. The window shows the document list (index.html); each document opens in
-  // its own window, which runs the editor as that window's page (edit/index.html). The backend (server.ts)
-  // is the document store and, in the same process, the ONLYOFFICE document service.
+  // ONLYOFFICE Docs for Dopame OS. The first window shows the document list; each document opens in its
+  // own window, which runs ONLYOFFICE's editor as that window's page. Every page comes from the backend
+  // (server.ts): it serves the app's own pages (web/) and the editors, and is, in the same process, the
+  // document store and the ONLYOFFICE document service.
   "type": "app",
   "id": "onlyoffice",
   "label": "ONLYOFFICE Docs",
   "icon": "icon.svg",
-  "entry": "index.html",
+  // "/" : the pages are the backend's to serve (see "Pages from the backend" in the platform docs).
+  "entry": "/",
   "size": [1280, 860],
   // Every document gets its own window: co-editing is tested with two windows on the same document.
   "multiple": true,
@@ -27,6 +29,9 @@
   "optional": [],
   // fs: the app's private folder. open: this app opens further windows of itself.
   "capabilities": { "fs": true, "open": ["onlyoffice"] },
-  // files: shipped next to the bundled backend at the same relative paths (blank documents come from there).
-  "backend": { "entry": "server.ts", "port": 3000, "files": ["assets/document-templates/new"] }
+  // files: shipped next to the bundled backend at the same relative paths: web/ holds the document
+  // list page, vendor/ ONLYOFFICE's files (the editors, the converter, the fonts, the document service's
+  // sources) and node_modules the libraries the document service needs at run time. The scripts in
+  // public/ stay in the app itself: the runtime serves them at the app root, as it does with any app.
+  "backend": { "entry": "server.ts", "port": 3000, "files": ["web", "vendor", "node_modules"] }
 }

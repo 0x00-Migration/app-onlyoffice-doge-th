@@ -1,0 +1,276 @@
+// Start script of an editor window.
+//
+// In a stock ONLYOFFICE Docs installation every editor lives in an iframe that the integration script
+// (DocsAPI) creates, and DocsAPI hands the editor its configuration by posting messages into that frame.
+// On this runtime frames cannot reach each other's documents, so the editor page is the window's own
+// page and this script plays DocsAPI's part in the same window: when the editor announces itself it is
+// given the document to open, and the editor's messages are answered.
+import { window as self } from 'acde:window'
+
+const params = new URLSearchParams(location.search)
+const documentId = params.get('doc')
+
+let editorConfig = null
+let docPayload = null
+let editorReady = false
+let documentOpened = false
+let modified = false
+let leaveWhenSaved = false
+
+const message = document.createElement('p')
+message.id = 'editor-window-message'
+message.setAttribute('role', 'status')
+message.hidden = true
+message.style.cssText =
+  'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:100000;padding:10px 18px;border-radius:8px;' +
+  'background:#c0392b;color:#fff;font:14px/1.5 system-ui,sans-serif;max-width:80vw'
+document.body.append(message)
+
+function say(text) {
+  message.textContent = text
+  message.hidden = !text
+}
+
+function tellEditor(command, data) {
+  // The editor's gateway takes the data of each command by name ("init" carries the configuration as
+  // `config`, "openDocument" the document as `doc`), and only accepts messages from its own origin.
+  window.postMessage(JSON.stringify({ command, data }), location.origin)
+}
+
+// The document is given to the editor once the editor has announced itself and the document is at hand.
+function openInEditor() {
+  if (!editorReady || !editorConfig || documentOpened) return
+  documentOpened = true
+  tellEditor('init', { config: editorConfig })
+  tellEditor('openDocument', { doc: docPayload })
+}
+
+async function load() {
+  const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/open`)
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.error || `无法打开文档（HTTP ${response.status}）`)
+  return body
+}
+
+// Every window is one editor of its own, so that two windows on one document show as two people.
+function userOfThisWindow() {
+  const label = String(self.id)
+  // The editors ask the app for the picture of a user who has none; a picture made here spares them that.
+  const picture =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">` +
+    `<rect width="40" height="40" rx="20" fill="#446795"/>` +
+    `<text x="20" y="27" font-family="sans-serif" font-size="20" font-weight="600" fill="#fff" text-anchor="middle">${label}</text>` +
+    `</svg>`
+  return {
+    id: `window-${label}`,
+    name: `窗口 ${label}`,
+    image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(picture)}`,
+  }
+}
+
+function configuration({ document: meta, editor }) {
+  return {
+    config: {
+      lang: params.get('lang') || navigator.language || 'en',
+      mode: 'edit',
+      callbackUrl: editor.callbackUrl,
+      canCoAuthoring: true,
+      // The editor asks before it does anything that only the app around it can do.
+      canRequestClose: true,
+      canRequestSaveAs: false,
+      canRequestHistory: false,
+      canRequestHistoryClose: false,
+      canRequestRestore: false,
+      canRequestEditRights: false,
+      canRequestRename: false,
+      canRequestUsers: false,
+      canRequestCreateNew: false,
+      canRequestInsertImage: false,
+      canRequestMailMergeRecipients: false,
+      canRequestCompareFile: false,
+      canRequestSharingSettings: false,
+      canBackToFolder: false,
+      canMakeActionLink: false,
+      user: userOfThisWindow(),
+      customization: {
+        about: true,
+        feedback: false,
+        // The Save button and Ctrl+S write the document to its file right away.
+        forcesave: true,
+        goback: { requestClose: true },
+        close: { visible: true },
+        comments: true,
+        zoom: 100,
+      },
+    },
+    doc: {
+      fileType: editor.fileType,
+      key: editor.key,
+      title: editor.title,
+      url: editor.url,
+      permissions: {
+        changeHistory: false,
+        chat: false,
+        comment: true,
+        copy: true,
+        download: true,
+        edit: true,
+        fillForms: true,
+        modifyContentControl: true,
+        modifyFilter: true,
+        print: true,
+        review: true,
+      },
+    },
+  }
+}
+
+// A file the document service made (a PDF or a copy to download) is saved where the user chooses.
+async function saveToComputer(url, suggestedName) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`读取导出文件失败（HTTP ${response.status}）`)
+  const handle = await window.showSaveFilePicker({ suggestedName })
+  const writable = await handle.createWritable()
+  await writable.write(await response.blob())
+  await writable.close()
+}
+
+function nameWithExtension(name, extension) {
+  return name.replace(/\.[^.]+$/, '') + '.' + extension
+}
+
+function saveNow() {
+  // With "forcesave" on, the editor's Save sends everything typed to the document service, which
+  // writes the document's file and then reports back.
+  const api = window.Asc && window.Asc.editor
+  if (api && typeof api.asc_Save === 'function') api.asc_Save()
+}
+
+function onMessage(event) {
+  if (event.source !== window || typeof event.data !== 'string') return
+  let msg
+  try {
+    msg = JSON.parse(event.data)
+  } catch {
+    return
+  }
+  // Commands are what this script posts; events are what the editor posts.
+  if (!msg || typeof msg.event !== 'string') return
+
+  switch (msg.event) {
+    case 'onAppReady':
+      editorReady = true
+      openInEditor()
+      break
+    case 'onDocumentReady':
+      say('')
+      break
+    case 'onDocumentStateChange':
+      modified = msg.data === true
+      if (!modified && leaveWhenSaved) {
+        leaveWhenSaved = false
+        self.close()
+      }
+      break
+    case 'onRequestClose':
+      leave()
+      break
+    case 'onDownloadAs':
+      saveToComputer(msg.data.url, nameWithExtension(docPayload.doc.title, msg.data.fileType)).catch((error) =>
+        say(`导出失败：${error.message === undefined ? error : error.message}`),
+      )
+      break
+    case 'onRequestEditRights':
+      tellEditor('applyEditRights', { allowed: false, message: '这个应用里不能切换编辑权限' })
+      break
+    case 'onError':
+      say(`编辑器出错：${msg.data && (msg.data.description || msg.data.eventName || '')}`)
+      break
+    case 'onRequestUsers':
+      // The editors ask about users when a name or picture is to be shown; this app knows the editor of
+      // this window, and tells them about the one they asked for if it is that one.
+      tellEditor('setUsers', { c: msg.data && msg.data.c, users: [editorConfig.config.user] })
+      break
+    case 'onRequestHistory':
+    case 'onRequestHistoryData':
+    case 'onRequestHistoryClose':
+    case 'onRequestRestore':
+    case 'onRequestRename':
+    case 'onRequestSaveAs':
+    case 'onRequestCreateNew':
+    case 'onRequestInsertImage':
+    case 'onRequestMailMergeRecipients':
+    case 'onRequestCompareFile':
+    case 'onRequestSharingSettings':
+      // Nothing asks for these (the flags above are off); an answer keeps the editor from waiting.
+      tellEditor('showMessage', { msg: '这个功能在这个应用里不可用' })
+      break
+    default:
+      break
+  }
+}
+
+// Everything typed goes into the document's file before the window goes away.
+function leave() {
+  if (!modified) {
+    self.close()
+    return
+  }
+  say('正在保存…')
+  leaveWhenSaved = true
+  saveNow()
+  setTimeout(() => {
+    if (!leaveWhenSaved) return
+    leaveWhenSaved = false
+    say('保存还没有完成，请稍后再关闭窗口。')
+  }, 20000)
+}
+
+self.on('beforeclose', () => {
+  leave()
+  return false
+})
+
+// The runtime has no Fullscreen API: a window goes full screen as a window state instead. The
+// presentation's slide show asks the page for full screen, so that is answered with the window state.
+let fullScreen = false
+Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => true })
+Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => (fullScreen ? document.documentElement : null) })
+Element.prototype.requestFullscreen = async function () {
+  fullScreen = true
+  self.requestState('fullscreen')
+  document.dispatchEvent(new Event('fullscreenchange'))
+}
+document.exitFullscreen = async function () {
+  fullScreen = false
+  self.requestState('normal')
+  document.dispatchEvent(new Event('fullscreenchange'))
+}
+self.on('state', ({ state }) => {
+  if (state !== 'fullscreen' && fullScreen) {
+    fullScreen = false
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+})
+
+async function main() {
+  if (!documentId) {
+    say('没有指定要打开的文档。')
+    return
+  }
+  window.addEventListener('message', onMessage)
+  // The editor may have posted messages while this script was still loading: the page kept them
+  // (see the patch of the editors' pages in vendor/patches), and they are taken over here.
+  for (const data of window.__onlyofficeEarlyEvents.splice(0)) onMessage({ source: window, data })
+  window.removeEventListener('message', window.__onlyofficeEarlyListener)
+  try {
+    const loaded = configuration(await load())
+    editorConfig = loaded.config
+    docPayload = loaded.doc
+    openInEditor()
+  } catch (error) {
+    say(`无法打开文档：${error.message}`)
+  }
+}
+
+main()

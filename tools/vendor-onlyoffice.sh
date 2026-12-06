@@ -15,8 +15,10 @@
 #   avoids rsync/tar flag differences between platforms.
 # - The upstream server source is copied as-is except for a fixed deny-list
 #   (node_modules, lockfiles, .git, tests, docs) pruned at any depth.
-# - The only content modification allowed is the boot-script insertion into the three
-#   editor index.html files; it is recorded as a git-apply-able unified patch.
+# - Three content modifications are made, each recorded as a git-apply-able unified patch:
+#   two script lines in the three editor index.html files (the app's integration script), one
+#   line of the document service's sources (where it loads axios from a folder this app does
+#   not have), and the version the document service reports (a placeholder in the sources).
 
 set -euo pipefail
 
@@ -74,7 +76,7 @@ copy_file() {
   cp "$src" "$dst"
 }
 
-echo "== [1/7] copying deb files into vendor/onlyoffice"
+echo "== [1/8] copying deb files into vendor/onlyoffice"
 
 # License metadata first (small, required for redistribution compliance).
 copy_file "$WWW/LICENSE.txt"     "$VEND/LICENSE.txt"
@@ -127,7 +129,7 @@ for loc in default zh-CN; do
   done
 done
 
-echo "== [2/7] fonts"
+echo "== [2/8] fonts"
 if [ -n "$FONTS" ]; then
   # CI-generated font artifacts are preferred: they contain the rendered
   # fonts/ cache + AllFonts.js/font_selection.bin so no allfontsgen run is
@@ -138,6 +140,12 @@ if [ -n "$FONTS" ]; then
   copy_dir "$FONTS/sdkjs/common/Images" "$VEND/sdkjs/common"  # merge overlay
   copy_file "$FONTS/bin/AllFonts.js"        "$VEND/server/FileConverter/bin/AllFonts.js"
   copy_file "$FONTS/bin/font_selection.bin" "$VEND/server/FileConverter/bin/font_selection.bin"
+  # The converter's font table lists the fonts by the path they had on the machine that made the table
+  # (that path is written next to the table). The paths are made relative to the converter's working
+  # directory, which the app sets to the converter's own directory: from there the fonts are three levels up.
+  font_prefix="$(cat "$FONTS/bin/font-paths.txt")"
+  sed "s|$font_prefix|../../../core-fonts|g" "$VEND/server/FileConverter/bin/AllFonts.js" > "$VEND/server/FileConverter/bin/AllFonts.js.tmp"
+  mv "$VEND/server/FileConverter/bin/AllFonts.js.tmp" "$VEND/server/FileConverter/bin/AllFonts.js"
 else
   # Fallback: a curated subset of font families from the package itself.
   # This is enough for docx/xlsx/pptx rendering with Latin + CJK coverage;
@@ -151,7 +159,51 @@ else
   warn "fonts artifacts dir not provided: fonts/, AllFonts.js and font_selection.bin are absent (expected for now)"
 fi
 
-echo "== [3/7] writing VERSION"
+echo "== [3/8] node_modules stand-in"
+# The document service loads `win-ca/api`, a library that feeds the Windows certificate store into
+# Node. Its native part is one the runtime of this app cannot load, and outside Windows it has nothing
+# to do, so a stand-in without a native part takes its place. The document service finds it here first:
+# it looks for a library in the node_modules folders upwards from its own files, before it reaches the
+# application's dependencies.
+mkdir -p "$OUT/node_modules/win-ca"
+cat > "$OUT/node_modules/win-ca/package.json" <<'EOF'
+{
+  "name": "win-ca",
+  "version": "0.0.0-none",
+  "description": "Stand-in for win-ca outside Windows, where the real library has nothing to do and has no native part.",
+  "main": "api.js"
+}
+EOF
+cat > "$OUT/node_modules/win-ca/api.js" <<'EOF'
+// Stand-in for the `win-ca` library's `api` (`require('win-ca/api')`), made by tools/vendor-onlyoffice.sh.
+//
+// win-ca feeds the Windows certificate store into Node. Outside Windows there is no such store, so
+// there is nothing to add and nothing to enumerate; the real library's native part is, besides, one the
+// runtime of this app cannot load. It offers the same calls as the real one, each doing nothing.
+'use strict';
+
+function winCaApi() {
+  // Called with the library's options (what to add to the HTTPS agents, in which format) or with a
+  // format alone: there are no certificates, so either way nothing is added.
+}
+
+// The formats the real library's calls take.
+winCaApi.TXT = 0
+winCaApi.PEM = 1
+winCaApi.DER = 2
+// Adds certificates to the HTTPS agents: none to add.
+winCaApi.inject = winCaApi
+// Windows' certificates in a PEM array: none.
+winCaApi.fallback = () => []
+// Decodes the Windows program that enumerates certificates: there is none.
+winCaApi.exportExe = () => null
+// Enumerates the certificates of the store; it ends at once, saying there is none.
+winCaApi.forEach = (_der, done) => done(new Error('there is no Windows certificate store on this system'))
+
+module.exports = winCaApi
+EOF
+
+echo "== [4/8] writing VERSION"
 # VERSION records provenance so the vendor tree can be audited/rebuilt later.
 cat > "$VEND/VERSION" <<EOF
 Product: ONLYOFFICE Docs (documentserver)
@@ -166,7 +218,7 @@ Submodule commits:
 License: AGPL-3.0
 EOF
 
-echo "== [4/7] copying upstream server source into vendor/onlyoffice-server"
+echo "== [5/8] copying upstream server source into vendor/onlyoffice-server"
 # Copy upstream as-is, then prune everything that must not be vendored:
 # - node_modules / bun.lock / npm-shrinkwrap.json: we resolve deps ourselves
 #   from the repo root package.json; vendored lockfiles would shadow it.
@@ -181,24 +233,68 @@ find "$VSRV" -depth \
      -o -name .git -o -name tests -o -name docs \) \
   -exec rm -rf {} +
 
-echo "== [5/7] generating boot-script patch"
-# Inject one <script> line into each desktop editor's index.html so the host
-# page can boot our integration code. This is the ONLY modification to upstream
-# files; it is captured as a unified diff so it can be reviewed and re-applied.
+# Upstream installs the libraries of each of its parts into a node_modules folder of that part, and
+# the line changed here is the one place that names such a folder by path. This application installs
+# the libraries of the document service once, next to its backend, where the usual lookup from this
+# file finds them. Recorded as a patch, like the one in the next step.
+UTILS_REL=Common/sources/utils.js
+UTILS_ORIG="$SRC_SERVER/$UTILS_REL"
+UTILS="$VSRV/$UTILS_REL"
+AXIOS_REQUIRE="require('../node_modules/axios/dist/node/axios.cjs')"
+grep -qF "$AXIOS_REQUIRE" "$UTILS_ORIG" || { echo "error: $UTILS_REL no longer loads axios with $AXIOS_REQUIRE" >&2; exit 1; }
+sed "s|$AXIOS_REQUIRE|require('axios/dist/node/axios.cjs')|" "$UTILS_ORIG" > "$UTILS"
+PATCH="$VPATCH/0002-axios-from-the-application-dependencies.patch"
+rc=0
+diff -u --label "a/$UTILS_REL" "$UTILS_ORIG" --label "b/$UTILS_REL" "$UTILS" > "$PATCH" || rc=$?
+[ "$rc" -le 1 ] || { echo "error: diff failed for $UTILS_REL" >&2; exit 1; }
+
+# The version and build number in the document service's sources are placeholders, which the vendor's
+# build replaces with those of the release. The editors compare their own version with the one the
+# document service reports, and reload the page when they differ, so they are stamped here with the
+# version of this package as its editors state it.
+VERSION_TEXT="$(sed -n "s/^ *this\.txtVersionNum = '\([0-9][0-9.]*\)';/\1/p" "$WWW/web-apps/apps/common/main/lib/view/About.js" | head -1)"
+case "$VERSION_TEXT" in
+  *[!0-9.]*|'') echo "error: the editors' version is not in $WWW/web-apps/apps/common/main/lib/view/About.js (txtVersionNum); found '$VERSION_TEXT'" >&2; exit 1 ;;
+esac
+PRODUCT_VERSION="${VERSION_TEXT%.*}"
+BUILD_NUMBER="${VERSION_TEXT##*.}"
+DEFINES_REL=Common/sources/commondefines.js
+DEFINES_ORIG="$SRC_SERVER/$DEFINES_REL"
+DEFINES="$VSRV/$DEFINES_REL"
+sed -e "s|^const buildVersion = '[0-9.]*';|const buildVersion = '$PRODUCT_VERSION';|" \
+    -e "s|^const buildNumber = [0-9]*;|const buildNumber = $BUILD_NUMBER;|" \
+    "$DEFINES_ORIG" > "$DEFINES"
+grep -q "^const buildVersion = '$PRODUCT_VERSION';$" "$DEFINES" && grep -q "^const buildNumber = $BUILD_NUMBER;$" "$DEFINES" \
+  || { echo "error: $DEFINES_REL does not state the version as expected" >&2; exit 1; }
+PATCH="$VPATCH/0003-version-of-the-package.patch"
+rc=0
+diff -u --label "a/$DEFINES_REL" "$DEFINES_ORIG" --label "b/$DEFINES_REL" "$DEFINES" > "$PATCH" || rc=$?
+[ "$rc" -le 1 ] || { echo "error: diff failed for $DEFINES_REL" >&2; exit 1; }
+
+echo "== [6/8] generating boot-script patch"
+# Two script lines go into each desktop editor's index.html, so that the window runs the editor as its
+# page with this app's integration script in the same window (public/edit/boot.js):
+#   - one at the start of <head> that keeps the messages the editor posts until the script below has
+#     loaded (the editor could announce itself earlier);
+#   - the integration script itself, at the end of the page.
+# They are captured as a unified diff, so they can be reviewed and re-applied.
 BOOT_LINE='<script type="module" src="/edit/boot.js"></script>'
+KEEP_LINE='<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>'
+# Shell quoting inside awk programs is avoided by keeping the programs in variables.
+ADD_KEEP='{ print } !kept && index($0, "<head>") > 0 { print keep; kept = 1 }'
+ADD_BOOT='index($0, "</body>") > 0 && !done { print boot; done = 1 } { print }'
 PATCH="$VPATCH/0001-editor-page-boot-script.patch"
 : > "$PATCH"
 for e in documenteditor spreadsheeteditor presentationeditor; do
   src="$WWW/web-apps/apps/$e/main/index.html"
   dst="$VEND/web-apps/apps/$e/main/index.html"
   [ -f "$src" ] || { warn "index.html missing for $e, patch incomplete"; continue; }
+  grep -q '<head>' "$src" || { echo "error: $src has no <head> tag to add the keeping script to" >&2; exit 1; }
   if grep -q '</body>' "$src"; then
-    # Insert the boot line immediately before the closing body tag.
-    awk -v line="$BOOT_LINE" 'index($0, "</body>") > 0 && !done { print line; done=1 } { print }' \
-      "$src" > "$dst.tmp"
+    awk -v keep="$KEEP_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" > "$dst.tmp"
   else
-    # Malformed HTML without a body close tag: append at end of file instead.
-    { cat "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
+    # Malformed HTML without a body close tag: the boot line goes at the end of the file instead.
+    { awk -v keep="$KEEP_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
   fi
   mv "$dst.tmp" "$dst"
   rel="web-apps/apps/$e/main/index.html"
@@ -207,8 +303,8 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   [ "$rc" -le 1 ] || { echo "error: diff failed for $rel" >&2; exit 1; }
 done
 
-echo "== [6/7] verifying patch applies cleanly"
-# Self-check: apply the generated patch to pristine copies. Guards against
+echo "== [7/8] verifying patches apply cleanly"
+# Self-check: apply the generated patches to pristine copies. Guards against
 # silently shipping a patch that git apply will reject later.
 CHECKDIR=$(mktemp -d)
 trap 'rm -rf "$CHECKDIR"' EXIT
@@ -216,12 +312,14 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   mkdir -p "$CHECKDIR/web-apps/apps/$e/main"
   cp "$WWW/web-apps/apps/$e/main/index.html" "$CHECKDIR/web-apps/apps/$e/main/index.html"
 done
-( cd "$CHECKDIR" && git apply --check "$PATCH" ) || {
-  echo "error: generated patch does not apply cleanly" >&2
+mkdir -p "$CHECKDIR/Common/sources"
+cp "$SRC_SERVER/Common/sources/utils.js" "$SRC_SERVER/Common/sources/commondefines.js" "$CHECKDIR/Common/sources/"
+( cd "$CHECKDIR" && for p in "$VPATCH"/*.patch; do git apply --check "$p"; done ) || {
+  echo "error: a generated patch does not apply cleanly" >&2
   exit 1
 }
 
-echo "== [7/7] size report"
+echo "== [8/8] size report"
 echo "-- total:"
 du -sh "$OUT"
 echo "-- top-level dirs:"

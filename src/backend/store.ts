@@ -45,7 +45,7 @@ export function setResourceRoot(dir: string): void {
 }
 
 function templateRoot(): string {
-  return path.join(resourceRoot, 'assets', 'document-templates', 'new')
+  return path.join(resourceRoot, 'vendor', 'onlyoffice', 'document-templates', 'new')
 }
 
 // Which editor opens an imported file, by its extension.

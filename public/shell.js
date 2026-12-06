@@ -130,7 +130,7 @@ async function importFile(file) {
 async function openDocument(doc) {
   say(`正在打开 ${doc.title}…`)
   try {
-    await open('onlyoffice', { kind: 'edit-document', id: doc.id }, { parent: self.id })
+    await open('onlyoffice', { kind: 'edit-document', id: doc.id, editor: doc.kind }, { parent: self.id })
   } catch (error) {
     say(`打开 ${doc.title} 失败：${error.message}`)
   }
@@ -216,11 +216,11 @@ search.addEventListener('input', render)
 // a file from the file manager is imported first and then opened.
 self.on('request', async (request) => {
   if (request.kind === 'edit-document' && typeof request.id === 'string') {
-    location.href = editorUrl(request.id)
+    location.href = editorUrl(request.id, request.editor)
   } else if (request.kind === 'open-file' && request.handle && request.handle.kind === 'file') {
     const file = await request.handle.getFile()
     const doc = await importFile(file)
-    if (doc) location.href = editorUrl(doc.id)
+    if (doc) location.href = editorUrl(doc.id, doc.kind)
   }
 })
 
