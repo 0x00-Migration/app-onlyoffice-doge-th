@@ -5,6 +5,7 @@
 # work together in the arrangement the app ships them in.
 #
 # Usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>
+#   X2T_WORK_DIR: where the conversions and the converter's logs are kept (a new temporary folder by default)
 set -euo pipefail
 
 ROOT="${1:?usage: test-x2t.sh <unpacked package root> <output directory of gen-fonts.sh>}"
@@ -16,7 +17,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # The arrangement of the app's package: the converter with its libraries, the fonts three levels up, and
 # next to them the editors' engine and the libraries of the editors' apps, which the converter's renderer
 # loads (its configuration names them relative to the converter directory).
-WORK="$(mktemp -d)"
+WORK="${X2T_WORK_DIR:-$(mktemp -d)}"
+echo "work directory: $WORK"
 SHIP="$WORK/ship"
 BIN="$SHIP/server/FileConverter/bin"
 FONTS="$SHIP/core-fonts"
@@ -51,6 +53,7 @@ convert() {
   local status=0
   "$BIN/x2t" "$WORK/$1.xml" > "$WORK/$1.log" 2>&1 || status=$?
   echo "exit=$status"
+  echo "font files the converter could not load: $(grep -c "Can't load fontfile" "$WORK/$1.log" || true)"
   grep -m3 -i "TypeError\|error code\|Can't load fontfile" "$WORK/$1.log" || true
   if [ "$status" -ne 0 ] || [ ! -s "$2" ]; then
     echo "no output from x2t; its log:"

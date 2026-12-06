@@ -41,8 +41,23 @@ jobs:
           path: /tmp/out
           retention-days: 14
       # The conversions keep going in the same step; a failure here is reported but does not cost the fonts.
+      - name: Install pdftotext
+        # The converter test reads the PDFs it makes back with it (poppler-utils).
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - name: Convert with the Linux x2t
         run: bash tools/test-x2t.sh /tmp/onlyoffice /tmp/out
+        env:
+          X2T_WORK_DIR: /tmp/x2t-work
+      - name: Keep the conversions and the converter's logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: x2t-conversions
+          path: |
+            /tmp/x2t-work/*.pdf
+            /tmp/x2t-work/*.docx
+            /tmp/x2t-work/*.log
+          retention-days: 14
       - name: Report the outcome
         if: failure()
         run: echo "::warning::the Linux x2t test failed; see the log of the previous step"
