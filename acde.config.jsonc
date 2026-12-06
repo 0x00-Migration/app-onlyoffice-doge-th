@@ -1,27 +1,32 @@
 {
   "$schema": "./acde.config.schema.json",
-  // A window app: a plain web page (index.html), with an optional backend in server.ts. System features come from
-  // acde:* modules (import { fs } from 'acde:fs'), granted by capabilities. For editor types write
-  // /// <reference types="@acde/api/app" /> (the app modules; shell modules are only for desktops and their own apps).
+  // ONLYOFFICE Docs for Dopame OS. The window shows the document list (index.html); each document opens in
+  // its own window, which runs the editor as that window's page (edit/index.html). The backend (server.ts)
+  // is the document store and, in the same process, the ONLYOFFICE document service.
   "type": "app",
   "id": "onlyoffice",
   "label": "ONLYOFFICE Docs",
-  // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
-  // copied into the package at build time.
-  "icon": "application-x-executable",
+  "icon": "icon.svg",
   "entry": "index.html",
-  // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
-  // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
-  // "fs": { "roots": ["documents"] }
-  // (desktop, documents, downloads, music, pictures, videos).
-  "capabilities": {},
-  // optional: capabilities the app can run without; they are not imported statically but taken with
-  // await import('acde:<name>'), which rejects where the platform lacks them.
-  "optional": [],
-  // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
+  "size": [1280, 860],
+  // Every document gets its own window: co-editing is tested with two windows on the same document.
+  "multiple": true,
+  // The editor engine is large; the default 256 MB heap is not enough for it.
+  "heapMb": 2048,
+  // Opening an office file from the file manager hands it to this app as an "open-file" request.
+  "mimeTypes": [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  ],
+  // requests: the private requests this app accepts. The list window opens an editor window with
+  // open('onlyoffice', { kind: 'edit-document', id }).
+  "requests": ["edit-document"],
+  "schemes": [],
   "services": [],
-  // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
-  // schemes: the URL schemes whose links it opens (lower case, without the colon).
-  "requests": [],
-  "schemes": []
+  "optional": [],
+  // fs: the app's private folder. open: this app opens further windows of itself.
+  "capabilities": { "fs": true, "open": ["onlyoffice"] },
+  // files: shipped next to the bundled backend at the same relative paths (blank documents come from there).
+  "backend": { "entry": "server.ts", "port": 3000, "files": ["assets/document-templates/new"] }
 }

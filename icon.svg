@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ONLYOFFICE Docs">
+  <rect width="64" height="64" rx="14" fill="#4468e0" />
+  <path d="M18 12h20l10 10v28a2 2 0 0 1-2 2H18a2 2 0 0 1-2-2V14a2 2 0 0 1 2-2z" fill="#ffffff" />
+  <path d="M38 12l10 10H40a2 2 0 0 1-2-2V12z" fill="#c9d4f7" />
+  <rect x="22" y="30" width="20" height="3" rx="1.5" fill="#4468e0" />
+  <rect x="22" y="37" width="20" height="3" rx="1.5" fill="#4468e0" />
+  <rect x="22" y="44" width="13" height="3" rx="1.5" fill="#4468e0" />
+</svg>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>文档</title>
+  </head>
+  <body>
+    <h1>编辑器</h1>
+    <p id="editor-status" role="status">正在加载文档信息…</p>
+    <script type="module">
+      const id = new URLSearchParams(location.search).get('doc')
+      const status = document.querySelector('#editor-status')
+      try {
+        const response = await fetch(`/api/documents/${encodeURIComponent(id)}/open`)
+        const body = await response.json()
+        status.textContent = response.ok ? `文档 ${body.document.title}（${body.document.kind}）的编辑器还没有接入` : `打不开文档：${body.error}`
+      } catch (error) {
+        status.textContent = `打不开文档：${error.message}`
+      }
+    </script>
+  </body>
+</html>
