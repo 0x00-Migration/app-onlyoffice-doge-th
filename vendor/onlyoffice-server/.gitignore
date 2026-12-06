@@ -1,0 +1,13 @@
+.idea/
+Common/config/local.json
+license.lic
+App_Data/
+*/node_modules
+FileConverter/bin
+DocService/npm-debug.log
+build
+node_modules
+local-development-*.json
+*.pyc
+run-develop-local.py
+runtime.json

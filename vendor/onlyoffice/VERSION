@@ -1,0 +1,10 @@
+Product: ONLYOFFICE Docs (documentserver)
+Version: 10.0.0-169
+Deb sha256: c841776e56f4987d38516f5718d7b87b89263436178a03a4bee29fd748a11c20
+Upstream tag: v10.0.0
+Submodule commits:
+  server:   f037d2c42fab6ef627f323bd8f8f73b4f99b0cd0
+  web-apps: 848568f7f3a07177826e197e6c1311746d8d414a
+  sdkjs:    6423d2d976abdea90571f3838fa7f55e01c9d89c
+  core:     ed63e94de814ff1d4ea28cddfaba6939bc9df9ed
+License: AGPL-3.0

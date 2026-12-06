@@ -1,0 +1,11 @@
+--- a/Common/sources/utils.js
++++ b/Common/sources/utils.js
+@@ -46,7 +46,7 @@
+ const path = require('path');
+ const crypto = require('crypto');
+ const url = require('url');
+-const axios = require('../node_modules/axios/dist/node/axios.cjs');
++const axios = require('axios/dist/node/axios.cjs');
+ const co = require('co');
+ const URI = require('uri-js-replace');
+ const escapeStringRegexp = require('escape-string-regexp');

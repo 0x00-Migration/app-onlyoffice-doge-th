@@ -1,0 +1,13 @@
+--- a/Common/sources/commondefines.js
++++ b/Common/sources/commondefines.js
+@@ -1234,8 +1234,8 @@
+   NeedPassword: 9
+ };
+ 
+-const buildVersion = '4.1.2';
+-const buildNumber = 37;
++const buildVersion = '10.0.0';
++const buildNumber = 169;
+ 
+ exports.TaskQueueData = TaskQueueData;
+ exports.CMailMergeSendData = CMailMergeSendData;
