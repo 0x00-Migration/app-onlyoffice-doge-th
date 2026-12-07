@@ -123,6 +123,12 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     wopi: { enable: false },
   })
 
+  // Upstream starts the embedded worker without awaiting it while the HTTP listener comes up. An editor
+  // that authenticates in that interval can put its open task into the memory queue before the worker has
+  // subscribed, and it then waits forever with no Start Task. Start the worker BEFORE loading server.js:
+  // waiting only after the listener exists is too late, because a page can already have opened an editor.
+  await createRequire(path.join(sourcesDir, 'server.js'))('./embeddedConverter').start()
+
   const docService = await runDocService(sourcesDir, (app, inService) => {
     const utils: Loose = inService('./../../Common/sources/utils')
     const config: Loose = inService('config')
@@ -188,12 +194,6 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     const express: Loose = inService('express')
     app.use(express.static(path.join(backendRoot, 'web'), { index: 'index.html' }))
   })
-
-  // Upstream starts the embedded worker without awaiting it while the HTTP listener comes up. An editor
-  // that authenticates in that interval can put its open task into the memory queue before the worker has
-  // subscribed, and it then waits forever with no Start Task. start() is idempotent: this waits for the
-  // same initialization before the application lets any editor open a document.
-  await createRequire(path.join(sourcesDir, 'server.js'))('./embeddedConverter').start()
 
   console.log(`[backend] document service ready on port ${port}; converter ${converter.binary}`)
   return { server: docService.server, cacheDir }
