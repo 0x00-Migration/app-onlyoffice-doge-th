@@ -8,7 +8,9 @@ Modifications, made for Dopame OS on 2026-12-06 and 2026-12-07 (GitHub: doge-th,
 assistance — see README, "AI tools"):
 
  - The document service runs inside the application's backend instead of a server of its own,
-   and reports every save to the application's document store (src/backend/).
+   and reports every save to the application's document store (src/backend/). Its embedded converter
+   is explicitly awaited before editors may open documents, closing an upstream startup race in which
+   an early open task could enter the memory queue before the worker subscribed.
  - The editors are opened in a window of their own, with a start script of the application in
    place of ONLYOFFICE's integration script (public/edit/). Two lines added to each editor's page
    load that script (vendor/patches/0001-editor-page-boot-script.patch).

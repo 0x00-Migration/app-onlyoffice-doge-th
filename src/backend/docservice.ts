@@ -189,6 +189,12 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     app.use(express.static(path.join(backendRoot, 'web'), { index: 'index.html' }))
   })
 
+  // Upstream starts the embedded worker without awaiting it while the HTTP listener comes up. An editor
+  // that authenticates in that interval can put its open task into the memory queue before the worker has
+  // subscribed, and it then waits forever with no Start Task. start() is idempotent: this waits for the
+  // same initialization before the application lets any editor open a document.
+  await createRequire(path.join(sourcesDir, 'server.js'))('./embeddedConverter').start()
+
   console.log(`[backend] document service ready on port ${port}; converter ${converter.binary}`)
   return { server: docService.server, cacheDir }
 }

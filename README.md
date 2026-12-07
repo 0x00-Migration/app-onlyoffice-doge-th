@@ -36,7 +36,7 @@
 
 随应用发布、不需要现场安装任何东西：
 
-- **ONLYOFFICE 文档服务**（DocService，上游 server `f037d2c4`，版本 10.0.0.169）：在后端进程里运行（`server.ts` → `src/backend/index.ts` → `docservice.ts`），不是单独的进程。它在 `127.0.0.1:3000` 上监听，这个端口由运行时转成应用的私有套接字（`acde.config.jsonc` 的 `backend.port`），页面同源访问。队列、数据库、存储都是进程内或应用数据目录里的文件（`storage-fs`），不需要 Redis、RabbitMQ、PostgreSQL；JWT 不开（一台电脑一个人用）。应用的 `/api` 接口挂在同一个 Express 应用上。
+- **ONLYOFFICE 文档服务**（DocService，上游 server `f037d2c4`，版本 10.0.0.169）：在后端进程里运行（`server.ts` → `src/backend/index.ts` → `docservice.ts`），不是单独的进程。应用会显式等内嵌转换 worker 初始化完成再让编辑器打开文档，避免上游“先监听、后注册 worker”的启动竞态把早期打开任务丢进没有订阅者的内存队列。它在 `127.0.0.1:3000` 上监听，这个端口由运行时转成应用的私有套接字（`acde.config.jsonc` 的 `backend.port`），页面同源访问。队列、数据库、存储都是进程内或应用数据目录里的文件（`storage-fs`），不需要 Redis、RabbitMQ、PostgreSQL；JWT 不开（一台电脑一个人用）。应用的 `/api` 接口挂在同一个 Express 应用上。
 - **ONLYOFFICE 文件转换器**（`x2t` 10.0.0.169，Linux x86_64，`vendor/onlyoffice/server/FileConverter/bin/`）：由文档服务作为子进程启动，工作目录是它自己的目录。打开 doc/pptx/odt 这类文件、保存文档、转成 PDF 都靠它。它按**相对自己目录的路径**（`../../../core-fonts/<家族>/<文件>`）找字体，所以字体表也是在同样的目录布局下生成的。
 - **字体**：软件包自带的 12 个家族、89 个文件（Liberation、Carlito、Caladea、DejaVu、Open Sans、FreeFont、Ubuntu、文泉驿正黑、Droid Sans Fallback、AR PL UKai 等）。字体表由 `tools/gen-fonts.sh` 在 Linux 上生成并提交（工作流 “Editor fonts”），构建时不用生成。**踩过的坑**：转换器的 `font_selection.bin` 是二进制缓存，里面写的是“生成字体表那台机器上字体所在的路径”；之前这张表写的是 CI 机器的临时目录，PDF 写入时一个字体文件都找不到，导出的 PDF 只有线条没有文字。现在的做法是把字体放进一个路径长度恰好等于 `../../../core-fonts`（19 个字符）的临时目录再生成，然后把二进制表里的路径**等长原地替换**掉；`tools/test-x2t.sh` 会拒绝任何带绝对路径的表，并用 pdftotext 把 PDF 的文字读回来核对（英文、数字、中文各一行）。演示文稿的主题（`sdkjs/slide/themes`，36 套）是同一次生成的：软件包自带的转换器用它自己的字体表打不开主题源文件，要用上面这棵目录布局里的转换器才行。
 - 编辑器的页面和引擎（`web-apps`、`sdkjs`）：由后端作为静态文件提供，和官方安装一样。
