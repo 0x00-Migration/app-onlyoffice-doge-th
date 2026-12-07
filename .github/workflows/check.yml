@@ -59,7 +59,9 @@ jobs:
           sudo apt-get update -qq
           # acdev's headless Linux runtime draws through lavapipe when the runner has no GPU, and its
           # native executable needs GStreamer's core and base video libraries.
-          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools poppler-utils libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools poppler-utils libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libpipewire-0.3-0
+          # Report every remaining missing native library at once, before starting the application tests.
+          ! ldd "$HOME/.acdev/versions/$ACDEV_VERSION/libexec/acdev" | grep 'not found'
       - run: acdev --version
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
