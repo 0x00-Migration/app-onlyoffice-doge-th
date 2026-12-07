@@ -227,6 +227,16 @@ function takeOverDownloads() {
   })
 }
 
+// Upstream's Close/Back confirmation calls asc_undoAllChanges before requestClose, which would throw
+// away the very edit this application is about to save. Those are the only calls here, so make that
+// confirmation start our save instead. Cancel still leaves the editor open, as upstream intends.
+function protectUnsavedClose() {
+  const api = window.Asc && window.Asc.editor
+  if (!api || api.__unsavedCloseProtected || typeof api.asc_undoAllChanges !== 'function') return
+  api.asc_undoAllChanges = () => saveNow()
+  api.__unsavedCloseProtected = true
+}
+
 // From the moment the document is open, this runtime draws some of the icons that were on screen before
 // that (those of the menu on the left) as black squares. Taking the picture from every icon for a moment
 // and giving it back has them drawn properly; icons that appear later are drawn properly from the start.
@@ -410,6 +420,7 @@ function onMessage(event) {
     case 'onDocumentReady':
       documentReady = true
       if (openRetryTimer) clearTimeout(openRetryTimer)
+      protectUnsavedClose()
       say('')
       redrawIcons()
       watchToolbarTabs()

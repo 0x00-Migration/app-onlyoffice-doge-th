@@ -12,9 +12,10 @@ assistance — see README, "AI tools"):
    is explicitly awaited before editors may open documents, closing an upstream startup race in which
    an early open task could enter the memory queue before the worker subscribed.
  - The editors are opened in a window of their own, with a start script of the application in
-   place of ONLYOFFICE's integration script (public/edit/). Two lines added to each editor's page
-   load that script (vendor/patches/0001-editor-page-boot-script.patch).
- - One line of the document service's sources (vendor/patches/0002-axios-from-the-application-
+   place of ONLYOFFICE's integration script (public/edit/). Each editor's page adds an early-message
+   listener, the compatibility script and stylesheet, and that start script — four insertions per page
+   (vendor/patches/0001-editor-page-boot-script.patch).
+ - The document service's dependency loading (vendor/patches/0002-axios-from-the-application-
    dependencies.patch) and the version it reports (vendor/patches/0003-version-of-the-package.patch).
  - The editors' icon sprites for high-density screens are reduced (tools/shrink-sprites.ts).
  - The font tables are generated from the package's own fonts, for the layout of this application
@@ -40,9 +41,13 @@ assistance — see README, "AI tools"):
  - Editor startup retries the same init/openDocument messages at most twice, only while the document is
    not ready and cannot yet have user edits, and reports a timeout instead of leaving Loading forever
    (public/edit/boot.js).
+ - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
+   the application's save-before-close handler runs. That confirmation now starts the application's save
+   instead (public/edit/boot.js).
  - End-to-end tests under e2e/ exercise the core features, keyboard input, pointer hit areas, all three
-   presentation gallery menus, the document list, open-document export and native window close;
-   tools/store-race.test.ts covers the store's concurrent writes and editor-session save requests.
+   presentation gallery menus, the document list, open-document export, unsaved and native window close,
+   and the Manager's list/read actions; tools/store-race.test.ts covers the store's concurrent writes
+   and editor-session save requests.
 
 The editors' engine (sdkjs), the editors' applications (web-apps), the converter (x2t) and the
 fonts are the ones of the official package; everything of them that differs from the package

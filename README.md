@@ -12,9 +12,9 @@
 
 ## Changes
 
-目录和建议的不一样，先说这个：没有 `upstream/` 子模块。`vendor/` 里是**官方软件包里的文件**（编辑器、引擎、转换器、字体、文档服务的源码），由 `tools/vendor-onlyoffice.sh` 从解包的 deb 和上游 `server` 仓库确定性地裁剪出来，随仓库提交。原因：编辑器的引擎（sdkjs + core）在这次比赛里编译不出来，官方软件包就是上游发布的成品；对它的每处改动都是一行补丁，记在 `vendor/patches/` 里，在“从软件包取文件”这一步生效（不是在构建时）。没有改写上游的源码。
+目录和建议的不一样，先说这个：没有 `upstream/` 子模块。`vendor/` 里是**官方软件包里的文件**（编辑器、引擎、转换器、字体、文档服务的源码），由 `tools/vendor-onlyoffice.sh` 从解包的 deb 和上游 `server` 仓库确定性地裁剪出来，随仓库提交。原因：编辑器的引擎（sdkjs + core）在这次比赛里编译不出来，官方软件包就是上游发布的成品；对它的每处改动都有对应的独立补丁，记在 `vendor/patches/` 里，在“从软件包取文件”这一步生效（不是在构建时）。没有改写上游的源码。
 
-对上游文件的改动（前三项各是一行补丁）：
+对上游文件的改动：
 
 - `vendor/patches/0001-editor-page-boot-script.patch`：三个编辑器页面的 `<head>` 里加启动/兼容脚本和 `/edit/compat.css`，外加一段在启动脚本运行前替它收好编辑器消息的代码。原因：这个运行时里 iframe 之间互相够不着，编辑器不能像官方那样装在集成脚本建的 iframe 里。
 - `vendor/patches/0002-axios-from-the-application-dependencies.patch`：文档服务从应用的 `node_modules` 里加载 axios（软件包自带的 `node_modules` 不随应用发布）。
@@ -62,9 +62,9 @@
 ```sh
 # 桌面会话：五项核心功能、输入、列表页、打开中导出、原生关闭和三个编辑器的界面命中检查
 acdev test --desktop e2e/desk --workers 1 --timeout 300000 \
-  e2e/close-window.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
+  e2e/close-window.e2e.ts e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
   e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts \
-  e2e/input.e2e.ts e2e/list.e2e.ts e2e/ui.e2e.ts
+  e2e/input.e2e.ts e2e/list.e2e.ts e2e/manager.e2e.ts e2e/ui.e2e.ts
 # 启动消息丢失恢复、窄窗口/长文件名：单应用会话
 acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts --workers 1 --timeout 240000
 # 文档库的并发、删除和名称规则
@@ -73,7 +73,7 @@ bun test tools/store-race.test.ts
 
 需要在本机审计英文编辑器时，在上述任一 `acdev test` 命令前加 `E2E_EDITOR_LANG=en`；共享驱动会在页面第一次请求语言时返回英文，不靠中途刷新改变布局。菜单定位同时接受中英文。
 
-这些测试会真的点工具栏、菜单和对话框，真的从本机选图/导入/导出；保存后解开 docx/xlsx/pptx 核对结构，PDF 用 pdftotext 读回文字。关闭编辑器既走“文件 → 关闭文件”，也通过测试桌面的正式 `windows.close(id)` 走系统标题栏 X 的 `beforeclose` 路径；另有打开中导出、双窗口未保存修改、总管动作导出、关闭同时导出，以及故意丢弃首次 `openDocument` 后的恢复断言。命中审计只检查可用控件，明确跳过 disabled，不把禁用按钮当成应当可点的目标。
+这些测试会真的点工具栏、菜单和对话框，真的从本机选图/导入/导出；保存后解开 docx/xlsx/pptx 核对结构，PDF 用 pdftotext 读回文字。关闭编辑器既走“文件 → 关闭文件”，也通过测试桌面的正式 `windows.close(id)` 走系统标题栏 X 的 `beforeclose` 路径；另有打开中导出、双窗口未保存修改、总管动作导出、关闭同时导出、未保存直接关闭、Manager 的 list/read 调用，以及故意丢弃首次 `openDocument` 后的恢复断言。命中审计只检查可用控件，明确跳过 disabled，不把禁用按钮当成应当可点的目标。
 
 ## New features
 
@@ -90,7 +90,7 @@ bun test tools/store-race.test.ts
 ## Manager AI
 
 - **可操作（Operable）**：文档列表页是原生的 HTML 控件，语义都在标记里（`web/index.html`、`public/shell.js`）：`<nav aria-label="新建和导入">` 里的按钮“新建文档”“新建表格”“新建演示文稿”“从本机导入”；搜索框 `aria-label="搜索文档"`；每行的按钮都带文档名——`aria-label="打开 三页演示.pptx"`、`重命名 …`、`导出到本机 …`、`删除 …`；状态用 `role="status" aria-live="polite"` 播报（“共 N 个文档”“已导出 …”）；重命名和删除是带 `aria-labelledby` 的 `<dialog>`；表格有 `<caption class="visually-hidden">`。编辑器窗口里是 ONLYOFFICE 自己的工具栏（按钮带 `data-tip`，例如“从头开始放映 (Ctrl+F5)”），没有为它改语义。
-- **可调用（Callable）**：五个动作，接口等 acdev 的通知下来再对齐；现在就能调试：
+- **可调用（Callable）**：五个动作，接口已按 acdev 1.2.3 的 `actions.handle` 实现，并有真实 `acde.action` 回归。可这样调试：
 
   ```sh
   acdev action onlyoffice list-documents '{"kind":"pptx"}'

@@ -70,9 +70,9 @@ jobs:
         # acdev reports a pass on the second attempt as flaky, not as proof of a stable first run.
         run: |
           acdev test --desktop e2e/desk --workers 1 --retries 1 --timeout 300000 \
-            e2e/close-window.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
+            e2e/close-window.e2e.ts e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
             e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts \
-            e2e/input.e2e.ts e2e/list.e2e.ts e2e/ui.e2e.ts
+            e2e/input.e2e.ts e2e/list.e2e.ts e2e/manager.e2e.ts e2e/ui.e2e.ts
       - name: Run the standalone startup and narrow-window checks
         run: acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts --workers 1 --retries 1 --timeout 240000
       - name: Keep the test evidence

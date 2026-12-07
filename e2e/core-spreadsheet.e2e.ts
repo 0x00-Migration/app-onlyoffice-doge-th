@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { createAndOpen, documentId, goToCell, openExisting, openList, pressKeys, saveAndClose, savedFile } from './helpers.ts'
+import { createAndOpen, documentId, downloadAs, goToCell, openExisting, openList, pdfText, pressKeys, readCell, saveAndClose, savedFile } from './helpers.ts'
 
 test('a spreadsheet keeps its values, formulas and calculated results through save and reopen', async ({ acde, home }) => {
   const list = await openList(acde)
@@ -27,5 +27,13 @@ test('a spreadsheet keeps its values, formulas and calculated results through sa
   expect(Number(values.find((match) => match[1] === '5')?.[2])).toBeCloseTo(74 / 3, 6)
 
   const reopened = await openExisting(acde, list, '新表格.xlsx')
-  expect(await reopened.evaluate('document.title')).toBe('新表格.xlsx - ONLYOFFICE')
+  await goToCell(reopened, 'A4')
+  expect(await readCell(reopened)).toContain('SUM(A1:A3)')
+  await goToCell(reopened, 'A5')
+  expect(await readCell(reopened)).toContain('AVERAGE(A1:A3)')
+  const pdf = `${home}/重开公式.pdf`
+  await downloadAs(acde, reopened, 'pdf', pdf)
+  const text = pdfText(pdf)
+  expect(text).toContain('74')
+  expect(text).toContain('24.66667')
 }, { timeout: 300_000 })
