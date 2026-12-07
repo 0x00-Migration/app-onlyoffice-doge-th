@@ -19,6 +19,9 @@ let editorConfig = null
 let docPayload = null
 let editorReady = false
 let documentOpened = false
+let documentReady = false
+let openRetryTimer = null
+let openRetryCount = 0
 let modified = false
 // A save can already be in flight when the editor clears `modified`. Keep this until this window's
 // explicit save-for-close has completed; another coeditor's save report does not prove this window safe.
@@ -36,6 +39,7 @@ let zoomPercent = 100
 // session of the document ends with its last window — the next window to open the document waits for the
 // document's final save instead of joining the session that is ending, which the editor would refuse.
 function releaseDocument(settled = false) {
+  if (openRetryTimer) clearTimeout(openRetryTimer)
   const token = holder
   holder = null
   if (!documentId || !token) return
@@ -84,6 +88,24 @@ function openInEditor() {
   documentOpened = true
   tellEditor('init', { config: editorConfig })
   tellEditor('openDocument', { doc: docPayload })
+  scheduleOpenRetry()
+}
+
+// A runtime message can very occasionally be lost before the editor has installed its own listener.
+// Until the document is ready the user cannot have edited it, so repeating the same init/open is safe.
+function scheduleOpenRetry() {
+  if (openRetryTimer) clearTimeout(openRetryTimer)
+  openRetryTimer = setTimeout(() => {
+    if (documentReady) return
+    if (openRetryCount >= 2) {
+      say('文档打开超时，请关闭窗口后重试。')
+      return
+    }
+    openRetryCount++
+    tellEditor('init', { config: editorConfig })
+    tellEditor('openDocument', { doc: docPayload })
+    scheduleOpenRetry()
+  }, 8000)
 }
 
 async function load() {
@@ -386,6 +408,8 @@ function onMessage(event) {
       openInEditor()
       break
     case 'onDocumentReady':
+      documentReady = true
+      if (openRetryTimer) clearTimeout(openRetryTimer)
       say('')
       redrawIcons()
       watchToolbarTabs()

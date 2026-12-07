@@ -146,15 +146,3 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
-
-/* These arrows are absolutely positioned inline-level buttons with a -1px left margin. Their 17px
- * outer box used to be placed with right: 0, whose hit target this runtime puts on another control.
- * The equivalent left edge keeps that same box and margin; RTL retains its original left: 0 layout. */
-.toolbar .combobox .btn.dropdown-toggle {
-  display: block !important;
-  right: auto !important;
-  left: calc(100% - 16px) !important;
-}
-.rtl .toolbar .combobox .btn.dropdown-toggle {
-  left: 0 !important;
-}

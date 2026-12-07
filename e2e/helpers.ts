@@ -177,6 +177,9 @@ export async function hitProblems(window: AppWindow, rootExpression = 'null', ig
     const out = []
     for (const e of (root || document).querySelectorAll(selector)) {
       if (${JSON.stringify(ignoreSelector)} && e.matches(${JSON.stringify(ignoreSelector)})) continue
+      // A disabled control is not expected to be a pointer target. In particular this runtime's
+      // elementFromPoint skips disabled combobox arrows; that is not a defect in an enabled control.
+      if (e.matches(':disabled, [aria-disabled="true"], .disabled')) continue
       if (!visible(e)) continue
       const r = e.getBoundingClientRect()
       const midX = r.x + r.width / 2, midY = r.y + r.height / 2

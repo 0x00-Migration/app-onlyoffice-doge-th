@@ -27,7 +27,7 @@
 
 - `public/edit/boot.js`：编辑器窗口的启动脚本，扮演官方集成脚本（DocsAPI）的角色——把文档交给编辑器、应答编辑器的事件。另外：列表/总管导出和关闭窗口前，让每个打开的编辑器先提交修改，再等文档服务同一代保存报告真正落盘（不是只看 modified 标志，也不拿另一个窗口的报告充数）；全屏接口的替身（放映要用）；把编辑器的“下载为”接到系统的保存对话框；让“关于”框里出现修改声明。
 - `public/edit/compat.js`：让 `element.attributes['name']` 可用（运行时的 NamedNodeMap 只认 `getNamedItem`，而编辑器里有近三百处这样写）。
-- `public/edit/compat.css`：修命中，不改变控件的功能。定位伪元素不做命中目标；带内边距的对话框底栏/工具栏分组改用等价外边距或块级布局；设置页的复选框和“应用”按钮也按这个规律修正；三个演示图库用显式的同等居中位置代替会偏移命中的负自动边距；非 flex 工具组保留内容宽度，过长翻译通过横向滚动到达而不是彼此覆盖；组合框箭头用等价的显式左侧位置代替会偏移命中的右侧定位。`boot.js` 在文档就绪后检查实际被遮住的按钮，用上游的 `compactwidth` 从右侧收起标题，不在启动主路径提前依赖工具栏。
+- `public/edit/compat.css`：修命中，不改变控件的功能。定位伪元素不做命中目标；带内边距的对话框底栏/工具栏分组改用等价外边距或块级布局；设置页的复选框和“应用”按钮也按这个规律修正；三个演示图库用显式的同等居中位置代替会偏移命中的负自动边距；非 flex 工具组保留内容宽度，过长翻译通过横向滚动到达而不是彼此覆盖。`boot.js` 在文档就绪后检查实际被遮住的按钮，用上游的 `compactwidth` 从右侧收起标题，不在启动主路径提前依赖工具栏。
 - `src/backend/`：文档服务在后端进程里启动、把“取文档”和“报告保存”两次回调改成进程内直接读写文档库（`docservice.ts`）；文档库（`store.ts`，每个文档一个文件夹，按文档串行写、唯一临时文件、自动避开重名）；编辑会话的 key、打开状态和保存序号（`sessions.ts`）；从文件里抽文字给总管用（`ooxml.ts`）；`/api` 下的接口（`shell-routes.ts`），包括问系统语言的 `/api/locale`——运行时给页面报告的语言一律是 `en`，后端自己去问系统，编辑器于是按系统语言显示界面（只取软件包自带翻译的语言）。
 - `public/shell.js`、`web/`：文档列表页。`public/actions.js`：总管的动作。
 - `acde.config.jsonc`：每个文档一个窗口（`multiple`）、200 MB 的堆不够引擎用（`heapMb: 2048`）、后端的生存期是整个应用。
@@ -65,15 +65,15 @@ acdev test --desktop e2e/desk --workers 1 --timeout 300000 \
   e2e/close-window.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
   e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts \
   e2e/input.e2e.ts e2e/list.e2e.ts e2e/ui.e2e.ts
-# 窄窗口/长文件名：单应用会话
-acdev test e2e/responsive.e2e.ts --timeout 240000
+# 启动消息丢失恢复、窄窗口/长文件名：单应用会话
+acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts --workers 1 --timeout 240000
 # 文档库的并发、删除和名称规则
 bun test tools/store-race.test.ts
 ```
 
 需要在本机审计英文编辑器时，在上述任一 `acdev test` 命令前加 `E2E_EDITOR_LANG=en`；共享驱动会在页面第一次请求语言时返回英文，不靠中途刷新改变布局。菜单定位同时接受中英文。
 
-这些测试会真的点工具栏、菜单和对话框，真的从本机选图/导入/导出；保存后解开 docx/xlsx/pptx 核对结构，PDF 用 pdftotext 读回文字。关闭编辑器既走“文件 → 关闭文件”，也通过测试桌面的正式 `windows.close(id)` 走系统标题栏 X 的 `beforeclose` 路径；另有打开中导出、双窗口未保存修改、总管动作导出和关闭同时导出的文件内容断言。
+这些测试会真的点工具栏、菜单和对话框，真的从本机选图/导入/导出；保存后解开 docx/xlsx/pptx 核对结构，PDF 用 pdftotext 读回文字。关闭编辑器既走“文件 → 关闭文件”，也通过测试桌面的正式 `windows.close(id)` 走系统标题栏 X 的 `beforeclose` 路径；另有打开中导出、双窗口未保存修改、总管动作导出、关闭同时导出，以及故意丢弃首次 `openDocument` 后的恢复断言。命中审计只检查可用控件，明确跳过 disabled，不把禁用按钮当成应当可点的目标。
 
 ## New features
 
