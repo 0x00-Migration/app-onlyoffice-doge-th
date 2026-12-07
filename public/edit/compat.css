@@ -135,3 +135,14 @@
   left: 0 !important;
   margin: 0 !important;
 }
+
+/* A long translation must not make a fixed table-cell group overlap its neighbour. Non-flex groups
+ * keep at least their content's width; upstream can still compact captions, and anything left over is
+ * reachable by horizontal scrolling rather than clipped or stacked over another button. */
+.toolbar .panel > .group:not(.flex) {
+  min-width: max-content;
+}
+.toolbar .box-panels {
+  overflow-x: auto;
+  overflow-y: hidden;
+}

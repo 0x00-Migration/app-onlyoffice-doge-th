@@ -42,7 +42,7 @@ test('the document editor responds to the pointer across tabs, dialogs and the s
   // A real Insert > Table > custom table dialog, then its OK button.
   await clickElement(editor, "document.getElementById('ins')")
   await clickElement(editor, "document.querySelector('#tlbtn-inserttable button')")
-  await clickElement(editor, "[...document.querySelectorAll('.menu-item')].filter((e) => e.getBoundingClientRect().width > 0).find((e) => e.textContent.trim() === '插入自定义表格')")
+  await clickElement(editor, "[...document.querySelectorAll('.menu-item')].filter((e) => e.getBoundingClientRect().width > 0).find((e) => ['插入自定义表格', 'Insert custom table'].includes(e.textContent.trim()))")
   await pause(700)
   expect(await hitProblems(editor, "[...document.querySelectorAll('.asc-window')].find((w) => w.getBoundingClientRect().width > 0)"), 'table dialog').toEqual([])
   await clickElement(editor, "[...document.querySelectorAll('.asc-window')].find((w) => w.getBoundingClientRect().width > 0).querySelector('.footer button[result=ok]')")
@@ -52,10 +52,10 @@ test('the document editor responds to the pointer across tabs, dialogs and the s
   // The settings page is a full page, not a modal: its checkboxes and Apply button are included here.
   await clickElement(editor, "document.getElementById('file')")
   await pause(500)
-  await clickElement(editor, fileItem('高级设置'))
+  await clickElement(editor, fileItem('高级设置', 'Advanced Settings'))
   await pause(800)
   expect(await hitProblems(editor, "document.querySelector('#panel-settings')"), 'settings page').toEqual([])
-  await clickElement(editor, fileItem('返回'))
+  await clickElement(editor, fileItem('返回', 'Back'))
   await pause(500)
 
   // About carries the modification notice required by ONLYOFFICE's additional licence terms.
@@ -73,7 +73,7 @@ test('the spreadsheet editor keeps its toolbar and PDF settings dialog clickable
   // File > Download as > PDF, through the real menu and its PDF settings dialog.
   await clickElement(editor, "document.getElementById('file')")
   await pause(500)
-  await clickElement(editor, fileItem('下载为'))
+  await clickElement(editor, fileItem('下载为', 'Download As'))
   await pause(500)
   await clickElement(editor, "[...document.querySelectorAll('#panel-saveas .format-item')].find((e) => e.querySelector('.svg-format-pdf'))")
   await pause(1200)

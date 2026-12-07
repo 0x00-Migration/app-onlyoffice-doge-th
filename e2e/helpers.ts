@@ -8,6 +8,8 @@ import { expect, type Acde, type AppWindow } from 'acdev/test'
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export async function openList(acde: Acde, existing?: AppWindow): Promise<AppWindow> {
+  // Local audits can start the whole app in another editor language; CI normally needs no override.
+  if (process.env.E2E_EDITOR_LANG) await acde.route('**/api/locale', { json: { locale: process.env.E2E_EDITOR_LANG } })
   const list = existing || (await acde.open('onlyoffice', { timeout: 90_000 }))
   await expect(list.locator('#status')).toBeVisible({ timeout: 60_000 })
   await expect.poll(() => list.locator('#status').textContent(), { timeout: 30_000 }).toMatch(/^共 \d+ 个文档/)
@@ -241,7 +243,7 @@ export async function saveAndClose(editor: AppWindow): Promise<void> {
   // This is the editor's own Close command, which goes through the app's save-before-close path.
   // The test driver's window.close() is an immediate runtime close and deliberately bypasses beforeclose.
   await clickElement(editor, "document.getElementById('file')")
-  await clickElement(editor, fileItem('关闭文件'))
+  await clickElement(editor, fileItem('关闭文件', 'Close File'))
   await editor.waitFor({ state: 'closed', timeout: 30_000 })
 }
 
@@ -255,11 +257,13 @@ export function toolbarIconButton(iconClass: string): string {
   })()`
 }
 
-export function fileItem(text: string): string {
+export function fileItem(...texts: string[]): string {
+  const wanted = JSON.stringify(texts)
   return `(() => {
     const visible = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false } return e.getBoundingClientRect().width > 0 }
-    const all = [...document.querySelectorAll('#file-menu-panel *')].filter((e) => visible(e) && e.textContent.trim() === ${JSON.stringify(text)})
-    return all.find((e) => ![...e.children].some((child) => child.textContent.trim() === ${JSON.stringify(text)})) || null
+    const labels = ${wanted}
+    const all = [...document.querySelectorAll('#file-menu-panel *')].filter((e) => visible(e) && labels.includes(e.textContent.trim()))
+    return all.find((e) => ![...e.children].some((child) => labels.includes(child.textContent.trim()))) || null
   })()`
 }
 
@@ -267,7 +271,7 @@ export function fileItem(text: string): string {
 export async function downloadAs(acde: Acde, editor: AppWindow, format: string, output: string): Promise<void> {
   await acde.chooseSaveFile(output)
   await clickElement(editor, "document.getElementById('file')")
-  await clickElement(editor, fileItem('下载为'))
+  await clickElement(editor, fileItem('下载为', 'Download As'))
   await clickElement(editor, `[...document.querySelectorAll('#panel-saveas .format-item')].find((tile) => tile.querySelector('.svg-format-${format}'))`)
   // The format warning, and the spreadsheet's PDF settings, both end in the dialog's primary button.
   await pause(800)

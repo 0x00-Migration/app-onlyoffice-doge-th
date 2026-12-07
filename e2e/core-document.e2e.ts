@@ -35,7 +35,7 @@ test('a document with heading, bold text, a 3×3 table and a local image survive
 
   await clickElement(editor, "document.getElementById('ins')")
   await clickElement(editor, "document.querySelector('#tlbtn-inserttable button')")
-  await clickElement(editor, "[...document.querySelectorAll('.menu-item')].filter((e) => e.getBoundingClientRect().width > 0).find((e) => e.textContent.trim() === '插入自定义表格')")
+  await clickElement(editor, "[...document.querySelectorAll('.menu-item')].filter((e) => e.getBoundingClientRect().width > 0).find((e) => ['插入自定义表格', 'Insert custom table'].includes(e.textContent.trim()))")
   await pause(600)
   const inputs = editor.locator('#window-insert-table input')
   await inputs.nth(0).fill('3')

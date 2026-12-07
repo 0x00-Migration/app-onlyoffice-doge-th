@@ -19,8 +19,9 @@ assistance — see README, "AI tools"):
    (tools/gen-fonts.sh).
  - A compatibility stylesheet (public/edit/compat.css) keeps the editors' controls clickable on this
    runtime: positioned pseudo-elements are not made hit targets, a few padded containers use equivalent
-   margins or block layout, and the presentation galleries use explicit equivalent centering instead of
-   displaced negative-automatic-margin hit geometry.
+   margins or block layout, the presentation galleries use explicit equivalent centering instead of
+   displaced negative-automatic-margin hit geometry, and non-flex toolbar groups keep their content width
+   with horizontal overflow rather than overlapping long translations.
  - The cell editor's Unicode insertion uses String.fromCodePoint rather than String.fromCharCode for
    the code points it receives (vendor/patches/0004-cell-editor-non-bmp-characters.patch), so non-BMP
    characters such as emoji are not corrupted in spreadsheet cells.
