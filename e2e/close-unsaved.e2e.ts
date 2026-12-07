@@ -19,8 +19,11 @@ async function closeWithoutSaving(editor: any): Promise<void> {
   await clickElement(editor, "document.getElementById('file')")
   await clickElement(editor, fileItem('关闭文件', 'Close File'))
   await pause(500)
+  // A fast save may already have closed the window. Do not evaluate a dialog on a window that is gone.
+  if (!(await editor.isOpen().catch(() => false))) return
   const ok = "[...document.querySelectorAll('.asc-window')].find((w) => w.getBoundingClientRect().width > 0)?.querySelector('.footer button[result=ok]')"
-  if (await editor.evaluate(`Boolean(${ok})`)) await clickElement(editor, ok)
+  const hasDialog = await editor.evaluate(`Boolean(${ok})`).catch(() => false)
+  if (hasDialog) await clickElement(editor, ok)
   await editor.waitFor({ state: 'closed', timeout: 45_000 })
 }
 
