@@ -33,6 +33,7 @@ jobs:
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
       - run: acdev --version
       - run: bun install --frozen-lockfile
+      - run: bun test tools/store-race.test.ts
       - run: acdev check --platform linux
       - run: acdev build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -41,3 +42,40 @@ jobs:
           path: .acde/
           include-hidden-files: true
           retention-days: 30
+
+  e2e:
+    name: End to end in the Linux runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Install acdev and the software renderer
+        run: |
+          curl -fsSL "$ACDEV_DIST/install.sh" | sh -s -- --version "$ACDEV_VERSION" --no-modify-path
+          echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          # acdev's headless Linux runtime draws through lavapipe when the runner has no GPU.
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools poppler-utils
+      - run: acdev --version
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: e2e/desk
+      - name: Run the core features and the UI checks
+        run: |
+          acdev test --desktop e2e/desk --workers 1 --timeout 300000 \
+            e2e/close-window.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
+            e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts \
+            e2e/input.e2e.ts e2e/list.e2e.ts e2e/ui.e2e.ts
+      - name: Run the narrow-window check in a standalone session
+        run: acdev test e2e/responsive.e2e.ts --timeout 240000
+      - name: Keep the test evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results-${{ github.sha }}
+          path: .acde/test-results/
+          include-hidden-files: true
+          retention-days: 14

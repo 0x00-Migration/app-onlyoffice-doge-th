@@ -5,9 +5,10 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import * as store from './store.ts'
-import { keyToOpen, releaseDocument } from './sessions.ts'
+import { answerEditorSave, documentIsOpen, keyToOpen, pollEditorSave, releaseDocument, saveReportSequence } from './sessions.ts'
 import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
+import { saveOpenDocument } from './docservice.ts'
 
 const MAX_BODY_BYTES = 200 * 1024 * 1024
 
@@ -103,6 +104,15 @@ export function markDocumentServiceReady(): void {
   documentServiceReady = true
 }
 
+async function settleOpenDocument(id: string): Promise<void> {
+  try {
+    await saveOpenDocument(id)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new store.StoreError(503, `文档还没有保存完成：${message}`)
+  }
+}
+
 /** Everything under /api: the document store. `req.url` is the path below /api. */
 export function createShell() {
   return async function shell(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -141,6 +151,9 @@ export function createShell() {
       const action = segments[1] || ''
 
       if (action === 'file' && method === 'GET') {
+        // For a closed, clean document this is a no-op and needs no running converter. For an open or
+        // failed session it is the guard that prevents the previous original from being exported.
+        await settleOpenDocument(id)
         const { meta, bytes } = await store.readOriginal(id)
         return sendFile(res, bytes, meta.title, MIME_BY_EXT[meta.ext] || 'application/octet-stream')
       }
@@ -168,11 +181,42 @@ export function createShell() {
       }
       if (action === 'leave' && method === 'POST') {
         // The window that opened the document is going away.
-        releaseDocument(id, query.get('holder'))
+        releaseDocument(id, query.get('holder'), query.get('settled') === '1')
         return sendJson(res, { ok: true })
+      }
+      if (action === 'save' && method === 'POST') {
+        await store.stat(id)
+        // Conversion fetches the store directly inside the backend, so callers of /converter explicitly
+        // settle an open editor first. This is also the close path's proof of a completed save.
+        await settleOpenDocument(id)
+        return sendJson(res, { ok: true })
+      }
+      if (action === 'save-request') {
+        // The list cannot call an editor in another window directly. Editors pick up an export's save
+        // request here and answer after their local changes have reached the document service.
+        if (method === 'GET') {
+          const update = pollEditorSave(id, query.get('holder'))
+          if (!update) throw new store.StoreError(409, '这个编辑器窗口已经关闭')
+          return sendJson(res, update)
+        }
+        if (method === 'POST') {
+          const body = await readJson(req)
+          if (!answerEditorSave(id, body.holder, body.request, body.error)) {
+            throw new store.StoreError(409, '这个保存请求已经失效')
+          }
+          return sendJson(res, { ok: true })
+        }
+        return sendError(res, 405, '不支持的请求方法')
+      }
+      if (action === 'save-state' && method === 'GET') {
+        await store.stat(id)
+        // An editor that is closing waits for this number to pass the value it saw before saving.
+        return sendJson(res, { sequence: saveReportSequence(id) })
       }
       if (action === '' && method === 'PUT') return sendJson(res, { document: await store.rename(id, (await readJson(req)).title) })
       if (action === '' && method === 'DELETE') {
+        // Deleting an open document would strand its editor: it could keep typing but never save again.
+        if (documentIsOpen(id)) throw new store.StoreError(409, '文档正在编辑或正在保存，请先关闭它的编辑器窗口，再删除')
         await store.remove(id)
         return sendJson(res, { ok: true })
       }

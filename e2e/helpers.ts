@@ -1,0 +1,288 @@
+// Shared drivers for the end-to-end tests. The tests operate on real windows, real pointer events and
+// real key chords; DOM evaluation is used for assertions and for finding the element to click.
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { expect, type Acde, type AppWindow } from 'acdev/test'
+
+export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export async function openList(acde: Acde, existing?: AppWindow): Promise<AppWindow> {
+  const list = existing || (await acde.open('onlyoffice', { timeout: 90_000 }))
+  await expect(list.locator('#status')).toBeVisible({ timeout: 60_000 })
+  await expect.poll(() => list.locator('#status').textContent(), { timeout: 30_000 }).toMatch(/^共 \d+ 个文档/)
+  return list
+}
+
+export async function createAndOpen(acde: Acde, list: AppWindow, button: string, title: string): Promise<AppWindow> {
+  const before = new Set((await acde.windows()).map((window) => window.id))
+  await list.locator(button).click()
+  await expect(list.locator('#status')).toHaveText(`已新建 ${title}`)
+  await list.locator(`#document-rows button[aria-label="打开 ${title}"]`).click()
+  for (let i = 0; i < 100; i++) {
+    const added = (await acde.windows()).find((window) => !before.has(window.id))
+    if (added) {
+      const editor = acde.window({ id: added.id })
+      await editorReady(editor)
+      return editor
+    }
+    await pause(250)
+  }
+  throw new Error('the document did not get a window of its own')
+}
+
+/** Wait until the editor has loaded its document, not merely until its page has loaded. */
+export async function editorReady(editor: AppWindow): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        try {
+          return await editor.evaluate<boolean>(
+            "Boolean(document.title.includes(' - ONLYOFFICE') && window.Asc && Asc.editor && typeof Asc.editor.isDocumentModified === 'function' && Asc.editor.asc_GetSelectedText !== undefined && document.getElementById('editor-window-message') && ![...document.querySelectorAll('.asc-loadmask')].some((mask) => mask.getBoundingClientRect().width > 0))",
+          )
+        } catch {
+          // The window starts as the list and navigates to the editor; an evaluation can meet it in between.
+          return false
+        }
+      },
+      { timeout: 90_000 },
+    )
+    .toBe(true)
+  await pause(800)
+}
+
+/** A sequence of key chords, pressed one after another (a press takes one chord). */
+export async function pressKeys(window: AppWindow, keys: string): Promise<void> {
+  for (const chord of keys.trim().split(/\s+/)) {
+    if (chord) await window.keyboard.press(chord)
+  }
+}
+
+/** Physical US-layout chords for a string, including the Shift half of shifted punctuation. */
+export function physicalKeys(text: string): string {
+  const shifted: Record<string, string> = {
+    '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0',
+    '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`',
+  }
+  return [...text]
+    .map((char) => {
+      if (char === ' ') return 'space'
+      if (char === '\n') return 'enter'
+      if (char === '\t') return 'tab'
+      if (shifted[char]) return `shift+${shifted[char]}`
+      if (/^[A-Z]$/.test(char)) return `shift+${char.toLowerCase()}`
+      return char
+    })
+    .join(' ')
+}
+
+export async function selectedText(editor: AppWindow): Promise<string> {
+  return editor.evaluate<string>('Asc.editor.asc_GetSelectedText()')
+}
+
+export async function documentState(editor: AppWindow): Promise<{ modified: boolean; message: string }> {
+  return editor.evaluate(
+    "({ modified: Asc.editor.isDocumentModified(), message: document.getElementById('editor-window-message').textContent })",
+  )
+}
+
+/** A click as a hand makes it: move, press, a short hold, release. */
+export async function clickAt(window: AppWindow, x: number, y: number): Promise<void> {
+  await window.mouse.move(Math.round(x), Math.round(y))
+  await pause(60)
+  await window.mouse.down()
+  await pause(100)
+  await window.mouse.up()
+  await pause(250)
+}
+
+/** Click the element a JavaScript expression evaluates to, using its actual DOM box. */
+export async function clickElement(window: AppWindow, expression: string): Promise<void> {
+  let point: { x: number; y: number } | null = null
+  for (let i = 0; i < 50; i++) {
+    try {
+      point = await window.evaluate<{ x: number; y: number } | null>(
+        `(() => { const e = ${expression}; if (!e || e.getBoundingClientRect().width === 0) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`,
+      )
+    } catch {
+      point = null
+    }
+    if (point) break
+    await pause(200)
+  }
+  if (!point) throw new Error(`nothing to click for ${expression}`)
+  await clickAt(window, point.x, point.y)
+}
+
+/** A collapsed selection's caret, in page coordinates, from the editor's own geometry. */
+export async function caret(editor: AppWindow): Promise<{ x: number; y: number }> {
+  return editor.evaluate<{ x: number; y: number }>(`(() => {
+    const bounds = Asc.editor.asc_GetSelectionBounds()
+    const viewer = document.getElementById('id_viewer').getBoundingClientRect()
+    return { x: viewer.x + bounds[0][0], y: viewer.y + (bounds[2][1] + bounds[3][1]) / 2 }
+  })()`)
+}
+
+export async function readCell(editor: AppWindow): Promise<string> {
+  return editor.evaluate<string>('Asc.editor.asc_getCellInfo().text')
+}
+
+export async function cellInfo(editor: AppWindow): Promise<unknown> {
+  return editor.evaluate('Asc.editor.asc_getCellInfo()')
+}
+
+/** Type a cell reference into the spreadsheet's name box, as a user does. */
+export async function goToCell(editor: AppWindow, name: string): Promise<void> {
+  await editor.focus()
+  await expect(editor.locator('#ce-cell-name')).toBeVisible({ timeout: 30_000 })
+  await clickElement(editor, "document.getElementById('ce-cell-name')")
+  await expect
+    .poll(() => editor.evaluate<string>("document.activeElement && document.activeElement.id"), { timeout: 10_000 })
+    .toBe('ce-cell-name')
+  await pressKeys(editor, 'ctrl+a')
+  await editor.keyboard.insertText(name)
+  await pressKeys(editor, 'enter')
+  await expect
+    .poll(
+      () => editor.evaluate<string>("String(Asc.editor.asc_getActiveRangeStr()).replace(/\\$/g, '').split(':')[0]"),
+      { timeout: 10_000 },
+    )
+    .toBe(name)
+}
+
+/** Check visible interactive elements against their actual hit areas, including their edges. */
+export async function hitProblems(window: AppWindow, rootExpression = 'null', ignoreSelector = ''): Promise<unknown[]> {
+  return window.evaluate(`(() => {
+    const root = ${rootExpression}
+    const visible = (e) => {
+      for (let n = e; n && n !== document.body; n = n.parentElement) {
+        const s = getComputedStyle(n)
+        if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false
+      }
+      const r = e.getBoundingClientRect()
+      if (!(r.width > 1 && r.height > 1 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight)) return false
+      // A partially clipped control is not a click target in the part that is not drawn. Do not report
+      // it as a hit defect while its scroll container has not brought it fully into view.
+      for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) {
+        const s = getComputedStyle(n)
+        if (s.overflow === 'visible' && s.overflowX === 'visible' && s.overflowY === 'visible') continue
+        const clip = n.getBoundingClientRect()
+        if (r.left < clip.left || r.right > clip.right || r.top < clip.top || r.bottom > clip.bottom) return false
+      }
+      return true
+    }
+    const selector = 'button, a[href], input, select, [role=button], [role=menuitem], [role=tab], [role=option], [role=checkbox], [role=radio], [type=checkbox], [type=radio], .menu-item, .format-item, .dlg-btn'
+    const out = []
+    for (const e of (root || document).querySelectorAll(selector)) {
+      if (${JSON.stringify(ignoreSelector)} && e.matches(${JSON.stringify(ignoreSelector)})) continue
+      if (!visible(e)) continue
+      const r = e.getBoundingClientRect()
+      const midX = r.x + r.width / 2, midY = r.y + r.height / 2
+      const hits = (x, y) => { const t = document.elementFromPoint(x, y); return Boolean(t && (t === e || e.contains(t))) }
+      if (!hits(midX, midY)) {
+        const target = document.elementFromPoint(midX, midY)
+        out.push({
+          what: e.tagName + '.' + String(e.className).slice(0, 35), rect: [r.x, r.y, r.width, r.height], center: false,
+          target: target ? target.tagName + '.' + String(target.className).slice(0, 45) : 'nothing',
+          parents: (() => { const chain = []; for (let n = e.parentElement; n && chain.length < 5; n = n.parentElement) { const s = getComputedStyle(n); chain.push(n.tagName + '.' + String(n.className).slice(0, 24) + ' pad=' + s.padding + ' display=' + s.display) } return chain })(),
+        })
+        continue
+      }
+      let left = 0, top = 0
+      for (let k = 1; k <= 24 && !hits(r.x + k, midY); k++) left = k
+      for (let k = 1; k <= 24 && !hits(midX, r.y + k); k++) top = k
+      if (left > 1 || top > 1) {
+        const target = document.elementFromPoint(top > 1 ? midX : r.x + 1, top > 1 ? r.y + 1 : midY)
+        out.push({
+          what: e.tagName + '.' + String(e.className).slice(0, 35), rect: [r.x, r.y, r.width, r.height], center: true, left, top,
+          edgeTarget: target ? target.tagName + '.' + String(target.className).slice(0, 45) : 'nothing',
+          edgeParents: (() => { const chain = []; for (let n = target && target.parentElement; n && chain.length < 5; n = n.parentElement) { const s = getComputedStyle(n); chain.push(n.tagName + '.' + String(n.className).slice(0, 24) + ' pad=' + s.padding + ' display=' + s.display) } return chain })(),
+        })
+      }
+    }
+    return out
+  })()`)
+}
+
+/** Assert that a file has been written by the app's document service, not just that the editor says so. */
+/** The id of the row whose title is exactly `title`. */
+export async function documentId(list: AppWindow, title: string): Promise<string> {
+  return list.evaluate<string>(`(() => {
+    const row = [...document.querySelectorAll('#document-rows tr[data-id]')].find((row) => row.querySelector('td.name')?.textContent === ${JSON.stringify(title)})
+    if (!row) throw new Error('no document named ' + ${JSON.stringify(title)})
+    return row.dataset.id
+  })()`)
+}
+
+export function savedFile(home: string, id: string, ext: string): string {
+  // A test session's HOME and its XDG data directory are siblings of the same temporary root.
+  return path.resolve(home, '..', 'data', 'acde', 'apps', 'onlyoffice', 'documents', id, `original.${ext}`)
+}
+
+/** Open a row that already exists, returning the new editor window. */
+export async function openExisting(acde: Acde, list: AppWindow, title: string): Promise<AppWindow> {
+  const before = new Set((await acde.windows()).map((window) => window.id))
+  await clickElement(list, `[...document.querySelectorAll('#document-rows tr[data-id]')].find((row) => row.querySelector('td.name')?.textContent === ${JSON.stringify(title)}).querySelector('button[aria-label^="打开 "]')`)
+  for (let i = 0; i < 100; i++) {
+    const added = (await acde.windows()).find((window) => !before.has(window.id))
+    if (added) {
+      const editor = acde.window({ id: added.id })
+      await editorReady(editor)
+      return editor
+    }
+    await pause(250)
+  }
+  throw new Error(`no editor window for ${title}`)
+}
+
+/** Save through the editor, then close its window, which waits for the final save before going away. */
+export async function saveAndClose(editor: AppWindow): Promise<void> {
+  await pressKeys(editor, 'ctrl+s')
+  // This is the editor's own Close command, which goes through the app's save-before-close path.
+  // The test driver's window.close() is an immediate runtime close and deliberately bypasses beforeclose.
+  await clickElement(editor, "document.getElementById('file')")
+  await clickElement(editor, fileItem('关闭文件'))
+  await editor.waitFor({ state: 'closed', timeout: 30_000 })
+}
+
+/** The text leaf of a File menu item, including its icon, as a clickable element. */
+/** A toolbar button identified by its icon, not by a generated id that another tab can reuse. */
+export function toolbarIconButton(iconClass: string): string {
+  return `(() => {
+    const visible = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false } return e.getBoundingClientRect().width > 0 }
+    const icon = [...document.querySelectorAll('#toolbar i.${iconClass}')].find(visible)
+    return icon ? icon.closest('button') : null
+  })()`
+}
+
+export function fileItem(text: string): string {
+  return `(() => {
+    const visible = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false } return e.getBoundingClientRect().width > 0 }
+    const all = [...document.querySelectorAll('#file-menu-panel *')].filter((e) => visible(e) && e.textContent.trim() === ${JSON.stringify(text)})
+    return all.find((e) => ![...e.children].some((child) => child.textContent.trim() === ${JSON.stringify(text)})) || null
+  })()`
+}
+
+/** Download the open document through the editor's File > Download As, with the save picker answered. */
+export async function downloadAs(acde: Acde, editor: AppWindow, format: string, output: string): Promise<void> {
+  await acde.chooseSaveFile(output)
+  await clickElement(editor, "document.getElementById('file')")
+  await clickElement(editor, fileItem('下载为'))
+  await clickElement(editor, `[...document.querySelectorAll('#panel-saveas .format-item')].find((tile) => tile.querySelector('.svg-format-${format}'))`)
+  // The format warning, and the spreadsheet's PDF settings, both end in the dialog's primary button.
+  await pause(800)
+  const primary = "(() => { const w = [...document.querySelectorAll('.asc-window')].find((w) => w.getBoundingClientRect().width > 0); if (!w) return null; return [...w.querySelectorAll('.footer button')].find((b) => b.classList.contains('primary') || /保存|下载|OK|确定|是/.test(b.textContent)) || null })()"
+  for (let i = 0; i < 8 && !existsSync(output); i++) {
+    const hasDialog = await editor.evaluate(`Boolean(${primary})`)
+    if (hasDialog) await clickElement(editor, primary)
+    await pause(700)
+  }
+  await expect.poll(() => existsSync(output) && readFileSync(output).byteLength > 0, { timeout: 60_000 }).toBe(true)
+}
+
+/** Read a PDF's text with pdftotext (installed in CI; the development machine has it in its tools). */
+export function pdfText(file: string): string {
+  const mac = path.join(process.env.HOME || '', '.zcode/preinstalled-tools/production/bin/pdftotext')
+  const command = process.env.PDFTOTEXT || (existsSync(mac) ? mac : 'pdftotext')
+  return execFileSync(command, [file, '-'], { encoding: 'utf8' })
+}

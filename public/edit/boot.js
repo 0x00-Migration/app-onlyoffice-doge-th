@@ -20,21 +20,25 @@ let docPayload = null
 let editorReady = false
 let documentOpened = false
 let modified = false
+// A save can already be in flight when the editor clears `modified`. Keep this until this window's
+// explicit save-for-close has completed; another coeditor's save report does not prove this window safe.
+let dirty = false
 // What the backend knows this window by as one having the document open (sessions.ts).
 let holder = null
 // What is done once everything typed is in the document's file (close the window, go back to the list).
 let afterSave = null
+let saveRequestWatchStarted = false
 // The zoom of the presentation editor in percent, as it tells of it (watchSlides).
 let zoomPercent = 100
 
 // The document is given back before the window goes on from it: the backend forgets this window, and the
 // session of the document ends with its last window — the next window to open the document waits for the
 // document's final save instead of joining the session that is ending, which the editor would refuse.
-function releaseDocument() {
+function releaseDocument(settled = false) {
   const token = holder
   holder = null
   if (!documentId || !token) return
-  const url = `/api/documents/${encodeURIComponent(documentId)}/leave?holder=${encodeURIComponent(token)}`
+  const url = `/api/documents/${encodeURIComponent(documentId)}/leave?holder=${encodeURIComponent(token)}&settled=${settled ? '1' : '0'}`
   // The page may be going away as this is sent: a beacon outlives it.
   if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url)) return
   fetch(url, { method: 'POST', keepalive: true }).catch(() => {})
@@ -42,12 +46,14 @@ function releaseDocument() {
 
 function go(after) {
   return () => {
-    releaseDocument()
+    // This path has either saved the exact generation or had nothing to save. An export already queued
+    // behind that save may finish with this window gone; a crash or reload does not get this assurance.
+    releaseDocument(true)
     after()
   }
 }
 
-window.addEventListener('pagehide', releaseDocument)
+window.addEventListener('pagehide', () => releaseDocument(false))
 
 const message = document.createElement('p')
 message.id = 'editor-window-message'
@@ -321,6 +327,7 @@ function noticeInAbout(attempt = 0) {
 function saveNow() {
   // With "forcesave" on, the editor's Save sends everything typed to the document service, which
   // writes the document's file and then reports back.
+  dirty = true
   const api = window.Asc && window.Asc.editor
   if (api && typeof api.asc_Save === 'function') api.asc_Save()
 }
@@ -346,6 +353,7 @@ function onMessage(event) {
       say('')
       redrawIcons()
       noticeInAbout()
+      void watchEditorSaveRequests()
       if (location.pathname.includes('/presentationeditor/')) watchSlides()
       break
     case 'asc_onZoomChange':
@@ -353,11 +361,7 @@ function onMessage(event) {
       break
     case 'onDocumentStateChange':
       modified = msg.data === true
-      if (!modified && afterSave) {
-        const done = afterSave
-        afterSave = null
-        done()
-      }
+      if (modified) dirty = true
       break
     case 'onRequestClose':
       // The header's Back button, and the window menu's item to close the document.
@@ -405,20 +409,94 @@ function onMessage(event) {
 }
 
 // Everything typed goes into the document's file before the window goes on to something else.
-function leaveThen(after) {
+// The editor's "not modified" event is not that proof: it can arrive before the document service has
+// converted and written the file. The backend waits for the exact save generation after every editor
+// has flushed, which also keeps a coeditor's unrelated report from finishing this window's close.
+
+// The list exports and the close path save through the backend, which cannot reach into this window.
+// Pick up their requests here, where Save can flush changes the document service has not received yet.
+async function watchEditorSaveRequests() {
+  if (saveRequestWatchStarted) return
+  saveRequestWatchStarted = true
+  while (holder) {
+    try {
+      const response = await fetch(
+        `/api/documents/${encodeURIComponent(documentId)}/save-request?holder=${encodeURIComponent(holder)}`,
+        { cache: 'no-store' },
+      )
+      if (response.ok) {
+        const update = await response.json()
+        if (typeof update.request === 'number') await answerEditorSaveRequest(update.request)
+      }
+    } catch {
+      // A save has its own timeout. A temporary polling failure must not break editing or closing.
+    }
+    if (holder) await new Promise((resolve) => setTimeout(resolve, 400))
+  }
+}
+
+async function answerEditorSaveRequest(request) {
+  let error = ''
+  try {
+    if (editorHasChanges()) {
+      saveNow()
+      // This flag clears when the editor's changes have reached the document service. It is not yet
+      // proof of a completed file: the backend waits for the save report before it exports the bytes.
+      const deadline = Date.now() + 15000
+      while (editorHasChanges() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
+      if (editorHasChanges()) throw new Error('编辑器还没有把修改提交到文档服务')
+    }
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : String(caught)
+  }
+  try {
+    const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/save-request`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ holder, request, error }),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  } catch (caught) {
+    say(`导出所需的保存请求未能确认：${caught instanceof Error ? caught.message : caught}`)
+  }
+}
+
+function editorHasChanges() {
+  const api = window.Asc && window.Asc.editor
+  return modified || Boolean(api && typeof api.isDocumentModified === 'function' && api.isDocumentModified())
+}
+
+async function saveForLeaving() {
+  const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/save`, { method: 'POST' })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.error || `保存请求失败（HTTP ${response.status}）`)
+}
+
+async function leaveThen(after) {
   if (afterSave) return
-  if (!modified) {
+  if (!editorHasChanges() && !dirty) {
     after()
     return
   }
   say('正在保存…')
   afterSave = after
-  saveNow()
-  setTimeout(() => {
-    if (afterSave !== after) return
+  const deadline = Date.now() + 35000
+  try {
+    // The backend's response follows the completed save generation, not just the editor's modified flag.
+    // If more was typed while that save was running, flush it too before leaving the window.
+    do {
+      if (Date.now() >= deadline) throw new Error('等待文档保存超时')
+      await saveForLeaving()
+    } while (editorHasChanges() && Date.now() < deadline)
+    if (editorHasChanges()) throw new Error('编辑器还有未提交的修改')
+    dirty = false
+    const done = afterSave
     afterSave = null
-    say('保存还没有完成，请稍后再试。')
-  }, 20000)
+    done()
+  } catch (error) {
+    afterSave = null
+    say(`保存失败：${error instanceof Error ? error.message : error}`)
+  }
 }
 
 self.on('beforeclose', () => {

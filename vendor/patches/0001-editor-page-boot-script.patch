@@ -1,15 +1,16 @@
 --- a/web-apps/apps/documenteditor/main/index.html
 +++ b/web-apps/apps/documenteditor/main/index.html
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  <!DOCTYPE html>
  <html>
  <head>
 +<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>
 +<script src="/edit/compat.js"></script>
++<link rel="stylesheet" href="/edit/compat.css">
      <title>ONLYOFFICE Document Editor</title>
      <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=IE8"/>
-@@ -449,5 +451,6 @@
+@@ -449,5 +452,6 @@
      </script>
  
      <link rel="stylesheet" href="../../../apps/documenteditor/main/resources/css/app.css" media="print" onload="this.media='all'">
@@ -18,16 +19,17 @@
  </html>
 --- a/web-apps/apps/spreadsheeteditor/main/index.html
 +++ b/web-apps/apps/spreadsheeteditor/main/index.html
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  <!DOCTYPE html>
  <html>
  <head>
 +<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>
 +<script src="/edit/compat.js"></script>
++<link rel="stylesheet" href="/edit/compat.css">
      <title>ONLYOFFICE Document Editor</title>
      <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=IE8"/>
-@@ -536,5 +538,6 @@
+@@ -536,5 +539,6 @@
          isIEBrowser === true ? require(['ie/app']) : require(['app']);
      </script>
      <link rel="stylesheet" href="../../../apps/spreadsheeteditor/main/resources/css/app.css" media="print" onload="this.media='all'">    
@@ -38,16 +40,17 @@
 +</html>
 --- a/web-apps/apps/presentationeditor/main/index.html
 +++ b/web-apps/apps/presentationeditor/main/index.html
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  <!DOCTYPE html>
  <html style="width:100%; height:100%;">
  <head>
 +<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>
 +<script src="/edit/compat.js"></script>
++<link rel="stylesheet" href="/edit/compat.css">
      <title>ONLYOFFICE Presentation Editor</title>
      <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=IE8"/>
-@@ -469,5 +471,6 @@
+@@ -469,5 +472,6 @@
      </script>
  
      <link rel="stylesheet" href="../../../apps/presentationeditor/main/resources/css/app.css" media="print" onload="this.media='all'">

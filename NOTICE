@@ -17,6 +17,24 @@ assistance — see README, "AI tools"):
  - The editors' icon sprites for high-density screens are reduced (tools/shrink-sprites.ts).
  - The font tables are generated from the package's own fonts, for the layout of this application
    (tools/gen-fonts.sh).
+ - A compatibility stylesheet (public/edit/compat.css) keeps the editors' controls clickable on this
+   runtime: positioned pseudo-elements are not made hit targets, a few padded containers use equivalent
+   margins or block layout, and the presentation galleries use explicit equivalent centering instead of
+   displaced negative-automatic-margin hit geometry.
+ - The cell editor's Unicode insertion uses String.fromCodePoint rather than String.fromCharCode for
+   the code points it receives (vendor/patches/0004-cell-editor-non-bmp-characters.patch), so non-BMP
+   characters such as emoji are not corrupted in spreadsheet cells.
+ - The document store serializes writes per document, uses unique temporary names, gives new and imported
+   documents distinct names, refuses invalid or colliding renames, and refuses to delete a document whose
+   editor is still open (src/backend/store.ts, sessions.ts, shell-routes.ts).
+ - Closing an editor, exporting an open document from the list, and exporting through a Manager action
+   first ask every open editor to flush its changes. Saves of one document are serialized, closing sessions
+   are awaited, and completion is matched to the editing session key and force-save generation after the
+   file reaches the store — not to another editor's save or merely the editor's modified flag
+   (public/edit/boot.js, public/documents.js, src/backend/docservice.ts, sessions.ts, shell-routes.ts).
+ - End-to-end tests under e2e/ exercise the core features, keyboard input, pointer hit areas, all three
+   presentation gallery menus, the document list, open-document export and native window close;
+   tools/store-race.test.ts covers the store's concurrent writes and editor-session save requests.
 
 The editors' engine (sdkjs), the editors' applications (web-apps), the converter (x2t) and the
 fonts are the ones of the official package; everything of them that differs from the package

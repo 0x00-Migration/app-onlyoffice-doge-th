@@ -1,0 +1,137 @@
+/* What the editors' pages need on this runtime beyond the web standards, in place before any of the
+ * editor's styles applies (the pages link it right after /edit/compat.js). Nothing here changes how
+ * anything looks; it changes what a click lands on. The runtime's hit testing — where a pointer event
+ * goes — differs from a browser's in two ways, both met with in ONLYOFFICE's own interface:
+ *
+ * 1. A positioned pseudo-element is hit-tested above the elements that follow it in the page, although
+ *    it is painted below them. The toolbar's ::before (the shadow under the controls) covers the whole
+ *    of the controls, so no button of the toolbar could be clicked: each click landed on the toolbar
+ *    itself. A pseudo-element has no handlers of its own, so none of them is made a target here.
+ *
+ * 2. The hit area of an inline-level box (a button is one by default) is moved by the padding and the
+ *    border of its parent — down by the top ones, right by the left ones. A dialog's footer has 15 px
+ *    of padding above its buttons: only the lowest third of "OK" and "Cancel" answered a click. Block
+ *    boxes (a flex item, a block) are hit where they are drawn, and a margin takes the place of the
+ *    padding without moving anything, so that is what the footers are given. */
+
+*:before,
+*:after {
+  pointer-events: none !important;
+}
+
+/* Dialog footers: 15px above the buttons, 15px at the left of a left-aligned footer and at the right of
+ * a right-aligned one (30px where both are wanted); a centred footer needs no margin, as its padding
+ * was the same on both sides. */
+.modal-dlg .footer,
+.modal-dlg .footer.center,
+.modal-dlg .footer.right,
+.advanced-settings-dlg .footer,
+.advanced-settings-dlg .footer.center,
+.advanced-settings-dlg .footer.right,
+.advanced-settings-dlg .footer.justify {
+  padding: 0 !important;
+}
+.modal-dlg .footer > *,
+.advanced-settings-dlg .footer > * {
+  margin-top: 15px !important;
+}
+.modal-dlg .footer:not(.center):not(.right) > :first-child,
+.advanced-settings-dlg .footer:not(.center):not(.right):not(.justify) > :first-child {
+  margin-left: 15px !important;
+}
+.modal-dlg .footer.right > :last-child,
+.advanced-settings-dlg .footer.right > :last-child {
+  margin-right: 15px !important;
+}
+.advanced-settings-dlg .footer.justify > :first-child {
+  margin-left: 30px !important;
+}
+.advanced-settings-dlg .footer.justify > :last-child {
+  margin-right: 30px !important;
+}
+
+/* Alerts: 7px above the buttons, which the footer's own height used to leave to its padding. */
+.asc-window.alert .footer {
+  padding: 0 !important;
+}
+.asc-window.alert .footer > * {
+  margin-top: 7px !important;
+}
+.asc-window.alert .footer.dontshow {
+  padding: 0 15px !important;
+}
+.asc-window.alert .footer.dontshow > * {
+  margin-top: 15px !important;
+}
+.asc-window.alert .footer:not(.dontshow) {
+  height: 44px !important;
+}
+.asc-window.alert .footer.dontshow {
+  height: 70px !important;
+}
+
+/* The Find and Replace panel's footer: 20px all round. */
+.search .body .footer {
+  padding: 0 !important;
+}
+.search .body .footer > * {
+  margin-top: 20px !important;
+  margin-bottom: 20px !important;
+}
+.search .body .footer > :first-child {
+  margin-left: 20px !important;
+}
+.search .body .footer > :last-child {
+  margin-right: 20px !important;
+}
+
+/* The settings page uses table cells with padding. Its checkbox labels are inline-level boxes with an
+ * absolutely positioned square inside: the square's hit area is then away from the square. As block
+ * labels the text and the square are hit where they are drawn; the row keeps its height and place. */
+#panel-settings td label.checkbox-indeterminate {
+  display: block !important;
+}
+
+/* The Apply button is the only child of its cell: a block button has the same box there, but unlike an
+ * inline-level one its hit area is not moved by the cell's padding. */
+#panel-settings td > button.btn {
+  display: block !important;
+}
+
+/* The toolbar leaves 6px (10px in small groups) at the left of a group as padding. Its button groups are
+ * inline-level, so that padding also moved their hit areas to the right, leaving the left edge of a large
+ * button on its group instead of on the button. The same space as a margin on the group's first child
+ * keeps the layout and gives the whole button back its hit area. */
+.toolbar .group,
+.toolbar .group.small {
+  padding-left: 0 !important;
+}
+.toolbar .group > :first-child {
+  margin-left: 6px !important;
+}
+.toolbar .group.small > :first-child {
+  margin-left: 10px !important;
+}
+.toolbar .group.small.padding-right-10 > :first-child {
+  margin-left: 0 !important;
+}
+.toolbar .more-container[data-tab='plugins'] div .group:first-child > :first-child,
+.toolbar .more-container[data-tab='plugins'] div .separator:first-child + .group > :first-child {
+  margin-left: 0 !important;
+}
+.rtl .toolbar .group > :first-child,
+.rtl .toolbar .group.small > :first-child {
+  margin-left: 0 !important;
+}
+
+/* Auto-width presentation galleries are 46px high in a 60px table-cell host. Upstream centers them
+ * with top/bottom: 50% and negative automatic margins; this runtime displaces that hit geometry,
+ * including the expand button. The equivalent explicit 7px top keeps both painting and hit area there. */
+#slot-field-styles > .combo-dataview.auto-width,
+#transit-field-effects > .combo-dataview.auto-width,
+#animation-field-effects > .combo-dataview.auto-width {
+  top: 7px !important;
+  bottom: auto !important;
+  left: 0 !important;
+  margin: 0 !important;
+}

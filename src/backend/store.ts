@@ -70,6 +70,27 @@ function assertId(id: string): string {
   return id
 }
 
+const documentWriteQueues = new Map<string, Promise<void>>()
+
+/**
+ * Serialize changes to one document without blocking changes to any other document. A write requested
+ * after remove() runs after that removal and fails its metadata read instead of recreating the document.
+ */
+function withDocumentWrite<T>(id: string, write: () => Promise<T>): Promise<T> {
+  const key = assertId(id)
+  const previous = documentWriteQueues.get(key) || Promise.resolve()
+  const result = previous.then(write)
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  documentWriteQueues.set(key, tail)
+  return result.finally(() => {
+    // A later operation owns the queue now and will clean up its own tail when it finishes.
+    if (documentWriteQueues.get(key) === tail) documentWriteQueues.delete(key)
+  })
+}
+
 function kindLabel(kind: Kind): string {
   return KIND_LABEL[kind]
 }
@@ -110,7 +131,7 @@ function dirtyPath(id: string): string {
 /** Write a file whole: into a temporary file first, then rename it over the target. */
 export async function writeFileAtomic(file: string, data: Uint8Array | string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
+  const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`
   await fs.writeFile(tmp, data)
   await fs.rename(tmp, file)
 }
@@ -137,13 +158,36 @@ function sanitizeTitle(title: unknown, fallback: string): string {
   return name
 }
 
+// A creation and an import get a name nobody else in the list has. The reservation also covers the short
+// interval before the new document's meta.json has been written, when another create could look at the
+// same list.
+const titleReservations = new Set<string>()
+
+async function claimTitle(wanted: string): Promise<string> {
+  const used = new Set((await list()).map((doc) => doc.title.toLowerCase()))
+  const dot = wanted.lastIndexOf('.')
+  const stem = dot > 0 ? wanted.slice(0, dot) : wanted
+  const extension = dot > 0 ? wanted.slice(dot) : ''
+  for (let number = 1; ; number++) {
+    const candidate = number === 1 ? wanted : `${stem} ${number}${extension}`
+    const key = candidate.toLowerCase()
+    if (!used.has(key) && !titleReservations.has(key)) {
+      titleReservations.add(key)
+      return candidate
+    }
+  }
+}
+
+
 /** One entry per document, newest first. */
 export async function list(): Promise<DocumentMeta[]> {
   let names: string[]
   try {
     names = (await fs.readdir(DOCS_DIR)).slice(0, MAX_LIST_ENTRIES)
-  } catch {
-    return []
+  } catch (error) {
+    // No documents directory yet is an empty library; an I/O or permission error must not look like one.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
   }
   const out: DocumentMeta[] = []
   for (const name of names) {
@@ -166,36 +210,39 @@ export async function create(input: { title?: unknown; kind?: unknown; locale?: 
   const kind = input.kind as Kind
   if (kind !== 'docx' && kind !== 'xlsx' && kind !== 'pptx') throw new StoreError(400, 'kind 必须是 docx、xlsx 或 pptx')
   const id = newId()
-  const dir = docDir(id)
-  await fs.mkdir(dir, { recursive: true })
+  const title = await claimTitle(sanitizeTitle(input.title, DEFAULT_TITLE[kind]))
+  return withDocumentWrite(id, async () => {
+    const dir = docDir(id)
+    await fs.mkdir(dir, { recursive: true })
 
-  const wantedLocale = typeof input.locale === 'string' && /^[a-zA-Z-]{2,16}$/.test(input.locale) ? input.locale : 'en-US'
-  const candidates = [wantedLocale, wantedLocale.split('-')[0], 'default'].map((l) => path.join(templateRoot(), l, `new.${kind}`))
-  let template: string | undefined
-  for (const file of candidates) {
-    const ok = await fs
-      .access(file)
-      .then(() => true)
-      .catch(() => false)
-    if (ok) {
-      template = file
-      break
+    const wantedLocale = typeof input.locale === 'string' && /^[a-zA-Z-]{2,16}$/.test(input.locale) ? input.locale : 'en-US'
+    const candidates = [wantedLocale, wantedLocale.split('-')[0], 'default'].map((l) => path.join(templateRoot(), l, `new.${kind}`))
+    let template: string | undefined
+    for (const file of candidates) {
+      const ok = await fs
+        .access(file)
+        .then(() => true)
+        .catch(() => false)
+      if (ok) {
+        template = file
+        break
+      }
     }
-  }
-  const bytes: Uint8Array = template ? new Uint8Array(await fs.readFile(template)) : emptyOfficeFile(kind)
-  const now = Date.now()
-  const meta: DocumentMeta = {
-    id,
-    title: sanitizeTitle(input.title, DEFAULT_TITLE[kind]),
-    kind,
-    ext: kind,
-    createdMs: now,
-    updatedMs: now,
-    size: bytes.byteLength,
-  }
-  await fs.writeFile(originalPath(meta), bytes)
-  await writeMeta(meta)
-  return meta
+    const bytes: Uint8Array = template ? new Uint8Array(await fs.readFile(template)) : emptyOfficeFile(kind)
+    const now = Date.now()
+    const meta: DocumentMeta = {
+      id,
+      title,
+      kind,
+      ext: kind,
+      createdMs: now,
+      updatedMs: now,
+      size: bytes.byteLength,
+    }
+    await fs.writeFile(originalPath(meta), bytes)
+    await writeMeta(meta)
+    return meta
+  }).finally(() => titleReservations.delete(title.toLowerCase()))
 }
 
 /** A minimal valid OOXML package (an empty zip with the end-of-central-directory record). */
@@ -210,21 +257,24 @@ export async function importFile(name: unknown, bytes: Uint8Array): Promise<Docu
   const kind = kindOf(name)
   if (!kind) throw new StoreError(400, `不支持的文件类型，只能是 docx/doc、xlsx/xls、pptx/ppt、odt/ods/odp、rtf、txt、csv：${name}`)
   const id = newId()
-  const now = Date.now()
-  const dot = name.trim().lastIndexOf('.')
-  const meta: DocumentMeta = {
-    id,
-    title: sanitizeTitle(name.trim(), `导入的${kindLabel(kind)}.${kind}`),
-    kind,
-    ext: name.trim().slice(dot + 1).toLowerCase(),
-    createdMs: now,
-    updatedMs: now,
-    size: bytes.byteLength,
-  }
-  await fs.mkdir(docDir(id), { recursive: true })
-  await fs.writeFile(originalPath(meta), bytes)
-  await writeMeta(meta)
-  return meta
+  const title = await claimTitle(sanitizeTitle(name.trim(), `导入的${kindLabel(kind)}.${kind}`))
+  return withDocumentWrite(id, async () => {
+    const now = Date.now()
+    const dot = name.trim().lastIndexOf('.')
+    const meta: DocumentMeta = {
+      id,
+      title,
+      kind,
+      ext: name.trim().slice(dot + 1).toLowerCase(),
+      createdMs: now,
+      updatedMs: now,
+      size: bytes.byteLength,
+    }
+    await fs.mkdir(docDir(id), { recursive: true })
+    await fs.writeFile(originalPath(meta), bytes)
+    await writeMeta(meta)
+    return meta
+  }).finally(() => titleReservations.delete(title.toLowerCase()))
 }
 
 export async function readOriginal(id: string): Promise<{ meta: DocumentMeta; bytes: Uint8Array }> {
@@ -241,33 +291,45 @@ export async function readOriginal(id: string): Promise<{ meta: DocumentMeta; by
  * and the recovery copy is no longer ahead of it.
  */
 export async function replaceOriginal(id: string, bytes: Uint8Array): Promise<DocumentMeta> {
-  const meta = await stat(id)
-  const next: DocumentMeta = { ...meta, ext: meta.kind, size: bytes.byteLength, updatedMs: Date.now() }
-  await writeFileAtomic(originalPath(next), bytes)
-  if (meta.ext !== next.ext) await fs.rm(originalPath(meta), { force: true })
-  await writeMeta(next)
-  await fs.rm(dirtyPath(id), { force: true })
-  return next
+  return withDocumentWrite(id, async () => {
+    const meta = await stat(id)
+    const next: DocumentMeta = { ...meta, ext: meta.kind, size: bytes.byteLength, updatedMs: Date.now() }
+    await writeFileAtomic(originalPath(next), bytes)
+    if (meta.ext !== next.ext) await fs.rm(originalPath(meta), { force: true })
+    await writeMeta(next)
+    await fs.rm(dirtyPath(id), { force: true })
+    return next
+  })
 }
 
 /** Keep the Editor.bin an editor just uploaded, so a save that gets cut short can be finished on the next start. */
 export async function keepLatestBin(id: string, bytes: Uint8Array): Promise<void> {
-  const meta = await stat(id)
-  await writeFileAtomic(latestBinPath(meta.id), bytes)
-  await fs.writeFile(dirtyPath(meta.id), String(Date.now()))
+  return withDocumentWrite(id, async () => {
+    const meta = await stat(id)
+    await writeFileAtomic(latestBinPath(meta.id), bytes)
+    await fs.writeFile(dirtyPath(meta.id), String(Date.now()))
+  })
 }
 
 export async function rename(id: string, title: unknown): Promise<DocumentMeta> {
-  const meta = await stat(id)
-  const clean = sanitizeTitle(title, meta.title)
-  const next = { ...meta, title: clean }
-  await writeMeta(next)
-  return next
+  return withDocumentWrite(id, async () => {
+    const meta = await stat(id)
+    const clean = sanitizeTitle(title, '')
+    if (!clean) throw new StoreError(400, '文件名不能为空、不能超过 200 个字符，也不能包含 \\ / : * ? " < > | 或控制字符')
+    if ((await list()).some((doc) => doc.id !== id && doc.title.toLowerCase() === clean.toLowerCase())) {
+      throw new StoreError(409, '已经有同名文档，请换一个名字')
+    }
+    const next = { ...meta, title: clean }
+    await writeMeta(next)
+    return next
+  })
 }
 
 export async function remove(id: string): Promise<void> {
-  await stat(id)
-  await fs.rm(docDir(assertId(id)), { recursive: true, force: true })
+  return withDocumentWrite(id, async () => {
+    await stat(id)
+    await fs.rm(docDir(id), { recursive: true, force: true })
+  })
 }
 
 /**

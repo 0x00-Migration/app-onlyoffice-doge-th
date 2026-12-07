@@ -11,13 +11,49 @@
 // document service would tell it the file was changed under it and not open it — so it waits for the
 // end of that session and gets a fresh key.
 import { randomUUID } from 'node:crypto'
-import { fileKey } from './store.ts'
+import { StoreError, fileKey } from './store.ts'
 
 const sessionKeys = new Map<string, string>()
 // The windows that have a document open, by the token each was given when it opened the document.
 const holders = new Map<string, Set<string>>()
-// The documents whose last window is gone and whose session the document service has not reported over.
-const ending = new Map<string, { promise: Promise<void>; done: () => void }>()
+// A closing session resolves true only after a final save or a clean "closed without changes" report.
+// A timeout or a save error resolves false: an export must not mistake either for a completed save.
+const ending = new Map<string, { promise: Promise<boolean>; done: (clean: boolean) => void }>()
+// A failed final settlement outlives the ending entry. Otherwise the next export or reopen would see
+// "no open session" and silently use the previous original. Only a later clean report clears this.
+const sessionFailures = new Map<string, string>()
+const SESSION_FAILURE_MESSAGE = '上一次编辑会话没有成功保存；为避免使用旧文件，这份文档暂时不能打开或导出'
+
+function recordSessionSettlement(id: string, clean: boolean): void {
+  if (clean) sessionFailures.delete(id)
+  else sessionFailures.set(id, SESSION_FAILURE_MESSAGE)
+}
+
+interface SavedReport {
+  readonly time: number
+  readonly key: string | null
+}
+// The count is diagnostic. Export and close wait for a particular generation, not for anybody's next
+// save. Keep enough recent generations to cover every save that can still be awaited.
+const savedReports = new Map<string, { count: number; recent: SavedReport[] }>()
+const REMEMBERED_SAVE_REPORTS = 100
+
+// An export asks every editor of the document to flush its local changes. The server alone cannot do
+// that: before the editor's Save, its latest changes are not in the document service at all.
+interface EditorSaveRequest {
+  readonly id: number
+  readonly done: Promise<void>
+  readonly waiting: Set<string>
+  readonly answered: Set<string>
+  readonly finish: () => void
+  error: string | null
+}
+const editorSaves = new Map<string, EditorSaveRequest>()
+let nextEditorSave = 1
+
+function settleEditorSave(request: EditorSaveRequest): void {
+  if (request.waiting.size === 0) request.finish()
+}
 
 // How long the next window waits for that report: the document service sends none when the window that
 // left did not really go.
@@ -26,6 +62,8 @@ const ENDING_WAIT_MS = 20000
 /** The key a window opens the document by, and the token it gives back when it closes the document. */
 export async function keyToOpen(id: string): Promise<{ key: string; holder: string }> {
   await ending.get(id)?.promise
+  const failure = sessionFailure(id)
+  if (failure) throw new StoreError(503, failure)
   const holder = randomUUID()
   let windows = holders.get(id)
   if (!windows) holders.set(id, (windows = new Set()))
@@ -38,27 +76,133 @@ export async function keyToOpen(id: string): Promise<{ key: string; holder: stri
 }
 
 /** A window has closed the document. The session of the document ends with its last window. */
-export function releaseDocument(id: string, holder: unknown): void {
+export function releaseDocument(id: string, holder: unknown, settled = false): void {
   const windows = holders.get(id)
   if (!windows || typeof holder !== 'string' || !windows.delete(holder)) return
+  const requested = editorSaves.get(id)
+  if (requested?.waiting.delete(holder)) {
+    requested.answered.add(holder)
+    if (!settled) requested.error ||= '一个编辑器窗口在确认保存前关闭了'
+    settleEditorSave(requested)
+  }
   if (windows.size > 0 || ending.has(id)) return
   holders.delete(id)
   if (!sessionKeys.delete(id)) return
-  let finish!: () => void
-  const promise = new Promise<void>((resolve) => {
-    finish = () => {
+  let finish!: (clean: boolean) => void
+  const promise = new Promise<boolean>((resolve) => {
+    finish = (clean) => {
       clearTimeout(timer)
-      resolve()
+      recordSessionSettlement(id, clean)
+      resolve(clean)
       if (ending.get(id)?.promise === promise) ending.delete(id)
     }
   })
-  const timer = setTimeout(finish, ENDING_WAIT_MS)
+  const timer = setTimeout(() => finish(false), ENDING_WAIT_MS)
   ending.set(id, { promise, done: finish })
 }
 
+/** The final settlement of the session whose last window has gone, if there is one. */
+export function endingDocument(id: string): Promise<boolean> | null {
+  return ending.get(id)?.promise ?? null
+}
+
+/** Why this document is blocked from reopening or export, or null when its last settlement was clean. */
+export function sessionFailure(id: string): string | null {
+  return sessionFailures.get(id) ?? null
+}
+
+/** The key of the session a document is currently open in, if it is open. */
+export function openSessionKey(id: string): string | null {
+  return sessionKeys.get(id) ?? null
+}
+
+/** Whether a window still has the document open, or its final save is still being reported. */
+export function documentIsOpen(id: string): boolean {
+  return (holders.get(id)?.size ?? 0) > 0 || ending.has(id)
+}
+
+/** The number of completed save reports, for diagnostics and tests. */
+export function saveReportSequence(id: string): number {
+  return savedReports.get(id)?.count ?? 0
+}
+
+/** A save report's file has been written to the store. */
+export function noteSavedReport(id: string, report: { key?: unknown; lastsave?: unknown }): void {
+  let reports = savedReports.get(id)
+  if (!reports) savedReports.set(id, (reports = { count: 0, recent: [] }))
+  reports.count++
+  const time = typeof report.lastsave === 'string' ? Date.parse(report.lastsave) : Number.NaN
+  if (!Number.isFinite(time)) return
+  reports.recent.push({ time, key: typeof report.key === 'string' ? report.key : null })
+  if (reports.recent.length > REMEMBERED_SAVE_REPORTS) reports.recent.shift()
+}
+
+/** Whether the store has completed the save of this editing session and force-save generation. */
+export function hasSaveReport(id: string, key: string, time: number): boolean {
+  const recent = savedReports.get(id)?.recent ?? []
+  return recent.some((report) => report.time === time && (report.key === null || report.key === key))
+}
+
+/** Ask every window that has the document open to flush its edit. Calls of one document are serialized. */
+export function requestEditorSave(id: string): EditorSaveRequest | null {
+  const windows = holders.get(id)
+  if (!windows?.size) return null
+  if (editorSaves.has(id)) throw new Error('上一个编辑器保存请求还没有结束')
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const request: EditorSaveRequest = {
+    id: nextEditorSave++,
+    waiting: new Set(windows),
+    answered: new Set(),
+    finish,
+    error: null,
+    done,
+  }
+  editorSaves.set(id, request)
+  return request
+}
+
+/** The save request for one editor. It is repeated until an answer is recorded, so lost responses retry. */
+export function pollEditorSave(id: string, holder: unknown): { request: number | null } | null {
+  if (typeof holder !== 'string' || !holders.get(id)?.has(holder)) return null
+  const request = editorSaves.get(id)
+  return { request: request && request.waiting.has(holder) ? request.id : null }
+}
+
+/** An editor has flushed its local edit, or says why it could not. Repeated answers are idempotent. */
+export function answerEditorSave(id: string, holder: unknown, requestId: unknown, error: unknown): boolean {
+  const request = editorSaves.get(id)
+  if (!request || request.id !== requestId || typeof holder !== 'string') return false
+  if (request.waiting.delete(holder)) {
+    request.answered.add(holder)
+    if (typeof error === 'string' && error && !request.error) request.error = error
+    settleEditorSave(request)
+    return true
+  }
+  return request.answered.has(holder)
+}
+
+/** Forget a completed request, but not a newer one made for the same document. */
+export function finishEditorSave(id: string, request: EditorSaveRequest): void {
+  if (editorSaves.get(id) === request) editorSaves.delete(id)
+}
+
 /** The document service reported that the editing session of the document is over. */
-export function sessionEnded(id: string): void {
+export function sessionEnded(id: string, clean: boolean): void {
+  recordSessionSettlement(id, clean)
   sessionKeys.delete(id)
   holders.delete(id)
-  ending.get(id)?.done()
+  const requested = editorSaves.get(id)
+  if (requested) {
+    if (!clean) requested.error ||= '编辑会话的最后保存失败了'
+    if (requested.waiting.size > 0) {
+      for (const holder of requested.waiting) requested.answered.add(holder)
+      requested.waiting.clear()
+      requested.error ||= '编辑会话在确认保存前结束了'
+      settleEditorSave(requested)
+    }
+  }
+  ending.get(id)?.done(clean)
 }

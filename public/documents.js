@@ -51,6 +51,9 @@ export async function readText(id) {
  * by the document service — as the editors' "Download as" has it, from the document's file.
  */
 export async function exportFile(id, ext, format) {
+  // The converter reads the store directly inside the backend. Settle every open editor first, just as
+  // the list's /file export does, or a Manager action could convert the preceding version on disk.
+  await api(`/api/documents/${encodeURIComponent(id)}/save`, { method: 'POST' })
   // What the document service's conversion endpoint takes: the file to convert, by the address of this
   // app's store (see urls.ts in the backend), and the format to make.
   const made = await api('/converter', {

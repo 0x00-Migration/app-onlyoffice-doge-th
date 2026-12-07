@@ -39,6 +39,13 @@ async function namedDocument(args) {
   }
   const title = typeof args.title === 'string' ? args.title.trim() : ''
   if (title === '') return failed('bad_request', '要用 id 或 title 指出文档')
+  // A full file name is unambiguous even when another kind shares its stem ("报告.docx" vs "报告.xlsx").
+  const exact = documents.filter((doc) => doc.title.toLowerCase() === title.toLowerCase())
+  if (exact.length === 1) return exact[0]
+  if (exact.length > 1) {
+    const list = exact.map((doc) => `${doc.id}（${new Date(doc.updatedMs).toISOString()} 修改）`).join('、')
+    return failed('ambiguous', `有 ${exact.length} 个文档叫“${title}”，请用 id 指出是哪一个：${list}`)
+  }
   const wanted = withoutExtension(title).toLowerCase()
   const matches = documents.filter((doc) => withoutExtension(doc.title).toLowerCase() === wanted)
   if (matches.length === 1) return matches[0]

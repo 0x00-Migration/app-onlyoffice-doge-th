@@ -21,6 +21,7 @@ const REQUEST_WAIT_MS = 300
 const status = document.querySelector('#status')
 const rows = document.querySelector('#document-rows')
 const empty = document.querySelector('#empty')
+const noResults = document.querySelector('#no-results')
 const search = document.querySelector('#search')
 const importInput = document.querySelector('#import-file')
 const renameDialog = document.querySelector('#rename-dialog')
@@ -32,6 +33,13 @@ const deleteText = document.querySelector('#delete-text')
 let documents = []
 let renaming = null
 let deleting = null
+let renameSerial = 0
+let deleteSerial = 0
+let renameBusy = false
+let deleteBusy = false
+let renameFocus = null
+let deleteFocus = null
+let deleteRowIndex = 0
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -86,18 +94,24 @@ function render() {
 
     const actions = document.createElement('td')
     actions.className = 'actions'
-    actions.append(
+    // The buttons go in a flex row of their own: on this runtime the hit area of an inline-level box is
+    // moved by the padding of its parent (see public/edit/compat.css), and a table cell has padding.
+    const buttons = document.createElement('div')
+    buttons.className = 'row-actions'
+    buttons.append(
       actionButton('打开', doc.title, () => openDocument(doc)),
       actionButton('重命名', doc.title, () => startRename(doc)),
       actionButton('导出到本机', doc.title, () => exportDocument(doc)),
       actionButton('删除', doc.title, () => startDelete(doc)),
     )
+    actions.append(buttons)
 
     row.append(name, kind, size, time, actions)
     rows.append(row)
   }
   document.querySelector('#documents').hidden = shown.length === 0
   empty.hidden = documents.length !== 0
+  noResults.hidden = documents.length === 0 || shown.length !== 0
 }
 
 async function refresh() {
@@ -119,29 +133,32 @@ async function showList() {
 
 async function newDocument(kind) {
   say(`正在新建${KIND_LABEL[kind]}…`)
+  let document
   try {
-    const { document } = await createDocument(kind)
-    await refresh()
-    say(`已新建 ${document.title}`)
-    return document
+    ;({ document } = await createDocument(kind))
   } catch (error) {
     say(`新建失败：${error.message}`)
     return null
   }
+  // The document exists even if only the list refresh failed; never report that as a failed creation.
+  await refresh().catch(() => {})
+  say(`已新建 ${document.title}`)
+  return document
 }
 
 // A file from the "从本机导入" button.
 async function importChosen(file) {
   say(`正在导入 ${file.name}…`)
+  let doc
   try {
-    const doc = await importFile(file)
-    await refresh()
-    say(`已导入 ${doc.title}`)
-    return doc
+    doc = await importFile(file)
   } catch (error) {
     say(`导入 ${file.name} 失败：${error.message}`)
     return null
   }
+  await refresh().catch(() => {})
+  say(`已导入 ${doc.title}`)
+  return doc
 }
 
 // The document in a window of its own. Where this app has one window only — it is run on its own,
@@ -160,7 +177,10 @@ async function exportDocument(doc) {
   say(`正在导出 ${doc.title}…`)
   try {
     const response = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/file`)
-    if (!response.ok) throw new Error(`读取文件失败（HTTP ${response.status}）`)
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.error || `读取文件失败（HTTP ${response.status}）`)
+    }
     const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), fileNameOf(doc))
     say(saved ? `已导出 ${saved}` : '已取消导出')
   } catch (error) {
@@ -180,65 +200,157 @@ registerActions({
   },
 })
 
+// Rebuilding the rows must not throw the keyboard focus away: after a dialog, focus the same row's
+// corresponding button, or the row that took the place of a deleted one.
+function focusRow(id, action, index = 0) {
+  const all = [...rows.querySelectorAll('tr[data-id]')]
+  const row = id ? all.find((candidate) => candidate.dataset.id === id) : all[Math.min(index, all.length - 1)]
+  const button = row && [...row.querySelectorAll('button')].find((candidate) => candidate.getAttribute('aria-label')?.startsWith(`${action} `))
+  if (button) {
+    button.focus()
+  } else {
+    document.querySelector('#new-docx').focus()
+  }
+}
+
+function restoreFocus(element) {
+  if (element && element.isConnected) element.focus()
+  else document.querySelector('#new-docx').focus()
+}
+
 function startRename(doc) {
+  renameSerial++
   renaming = doc
+  renameFocus = document.activeElement
+  renameBusy = false
+  document.querySelector('#rename-save').disabled = false
   renameInput.value = doc.title
   renameDialog.showModal()
   renameInput.focus()
   renameInput.select()
 }
 
+function cancelRename() {
+  renameSerial++
+  renaming = null
+  renameBusy = false
+  document.querySelector('#rename-save').disabled = false
+  if (renameDialog.open) renameDialog.close()
+  restoreFocus(renameFocus)
+}
+
+renameDialog.addEventListener('cancel', (event) => {
+  event.preventDefault()
+  cancelRename()
+})
+
 renameForm.addEventListener('submit', async (event) => {
   event.preventDefault()
   const doc = renaming
-  if (!doc) return
+  if (!doc || renameBusy) return
+  const serial = ++renameSerial
+  renameBusy = true
+  const save = document.querySelector('#rename-save')
+  save.disabled = true
   try {
     const { document } = await api(`/api/documents/${encodeURIComponent(doc.id)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ title: renameInput.value }),
     })
+    // A response for a dialog that was cancelled or replaced must not close the new one.
+    if (serial !== renameSerial) return
+    renaming = null
     renameDialog.close()
-    await refresh()
+    await refresh().catch(() => {})
     say(`文件名已改为 ${document.title}`)
+    focusRow(doc.id, '重命名')
   } catch (error) {
-    say(`重命名失败：${error.message}`)
+    if (serial === renameSerial) say(`重命名失败：${error.message}`)
+  } finally {
+    if (serial === renameSerial) {
+      renameBusy = false
+      save.disabled = false
+    }
   }
 })
-document.querySelector('#rename-cancel').addEventListener('click', () => renameDialog.close())
+document.querySelector('#rename-cancel').addEventListener('click', cancelRename)
 
 function startDelete(doc) {
+  deleteSerial++
   deleting = doc
+  deleteFocus = document.activeElement
+  deleteBusy = false
+  document.querySelector('#delete-confirm').disabled = false
+  deleteRowIndex = Math.max(0, [...rows.querySelectorAll('tr[data-id]')].findIndex((row) => row.dataset.id === doc.id))
   deleteText.textContent = `确定删除“${doc.title}”吗？删除后无法恢复。`
   deleteDialog.showModal()
 }
 
+function cancelDelete() {
+  deleteSerial++
+  deleting = null
+  deleteBusy = false
+  document.querySelector('#delete-confirm').disabled = false
+  if (deleteDialog.open) deleteDialog.close()
+  restoreFocus(deleteFocus)
+}
+
+deleteDialog.addEventListener('cancel', (event) => {
+  event.preventDefault()
+  cancelDelete()
+})
+
 document.querySelector('#delete-confirm').addEventListener('click', async () => {
   const doc = deleting
-  if (!doc) return
+  if (!doc || deleteBusy) return
+  const serial = ++deleteSerial
+  deleteBusy = true
+  const confirm = document.querySelector('#delete-confirm')
+  confirm.disabled = true
   try {
     await api(`/api/documents/${encodeURIComponent(doc.id)}`, { method: 'DELETE' })
+    if (serial !== deleteSerial) return
+    deleting = null
     deleteDialog.close()
-    await refresh()
+    await refresh().catch(() => {})
     say(`已删除 ${doc.title}`)
+    focusRow(null, '打开', deleteRowIndex)
   } catch (error) {
-    say(`删除 ${doc.title} 失败：${error.message}`)
+    if (serial === deleteSerial) say(`删除 ${doc.title} 失败：${error.message}`)
+  } finally {
+    if (serial === deleteSerial) {
+      deleteBusy = false
+      confirm.disabled = false
+    }
   }
 })
-document.querySelector('#delete-cancel').addEventListener('click', () => deleteDialog.close())
+document.querySelector('#delete-cancel').addEventListener('click', cancelDelete)
 
 document.querySelector('#new-docx').addEventListener('click', () => newDocument('docx'))
 document.querySelector('#new-xlsx').addEventListener('click', () => newDocument('xlsx'))
 document.querySelector('#new-pptx').addEventListener('click', () => newDocument('pptx'))
 document.querySelector('#import').addEventListener('click', () => importInput.click())
 importInput.addEventListener('change', async () => {
+  const failed = []
+  let imported = 0
   for (const file of importInput.files) {
     const doc = await importChosen(file)
-    if (doc) await openDocument(doc)
+    if (doc) {
+      imported++
+      await openDocument(doc)
+    } else {
+      failed.push(file.name)
+    }
   }
+  if (failed.length > 0) say(`已导入 ${imported} 个；导入失败：${failed.join('、')}`)
   importInput.value = ''
 })
-search.addEventListener('input', render)
+search.addEventListener('input', () => {
+  render()
+  const shown = documents.filter((doc) => !search.value.trim() || doc.title.toLowerCase().includes(search.value.trim().toLowerCase())).length
+  say(`筛选出 ${shown} 个，共 ${documents.length} 个文档`)
+})
 
 // The licence of ONLYOFFICE Docs, of which this app is a modified version: its full text on request.
 const licenceButton = document.querySelector('#licence')
@@ -291,14 +403,14 @@ async function handleRequests() {
   try {
     while (requests.length > 0) {
       const docs = []
-      let failure = ''
+      const failures = []
       for (;;) {
         for (const request of requests.splice(0)) {
           try {
             const doc = await documentOf(request)
             if (doc) docs.push(doc)
           } catch (error) {
-            failure = `导入失败：${error.message}`
+            failures.push(error.message)
           }
         }
         if (requests.length > 0) continue
@@ -307,13 +419,13 @@ async function handleRequests() {
         await pause(REQUEST_WAIT_MS)
         if (requests.length === 0) break
       }
-      if (failure) say(failure)
+      if (failures.length > 0) say(`导入失败：${failures.join('；')}`)
       if (docs.length === 1 && !showingList) {
         location.href = editorUrl(docs[0].id, docs[0].kind)
         return
       }
       if (!showingList) await showList()
-      if (failure) say(failure)
+      if (failures.length > 0) say(`导入失败：${failures.join('；')}`)
       for (const doc of docs) await openDocument(doc)
     }
   } finally {

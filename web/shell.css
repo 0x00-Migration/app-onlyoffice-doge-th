@@ -91,7 +91,12 @@ button {
 button:hover,
 button:focus-visible {
   border-color: var(--accent);
-  outline: none;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 button.primary {
@@ -120,6 +125,7 @@ dialog input {
 main {
   flex: 1;
   padding: 16px 24px 32px;
+  overflow-x: auto;
 }
 
 #status {
@@ -130,6 +136,7 @@ main {
 
 table {
   width: 100%;
+  min-width: 720px;
   border-collapse: collapse;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -159,14 +166,20 @@ td.actions {
   white-space: nowrap;
 }
 
+/* Flex items, not inline-level boxes in the cell: where they are drawn is where they are clicked. */
+td.actions .row-actions {
+  display: flex;
+  gap: 6px;
+}
+
 td.actions button {
   padding: 4px 10px;
-  margin-right: 6px;
   font-size: 13px;
 }
 
 td.name {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 td.kind,
@@ -175,7 +188,8 @@ td.time {
   color: var(--muted);
 }
 
-#empty {
+#empty,
+#no-results {
   padding: 40px;
   text-align: center;
   color: var(--muted);

@@ -8,6 +8,7 @@
 //     pointed at the shell's internal addresses (urls.ts) and calls the document store directly instead;
 //   - everything it writes goes to the app's data directory, and it reads the editors' files from the
 //     vendored ONLYOFFICE package.
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -17,7 +18,7 @@ import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import { INTERNAL_HOST, PAGE_ORIGIN, isInternalUrl, parseInternalUrl } from './urls.ts'
 import * as store from './store.ts'
-import { sessionEnded } from './sessions.ts'
+import { endingDocument, finishEditorSave, hasSaveReport, noteSavedReport, openSessionKey, requestEditorSave, sessionEnded, sessionFailure } from './sessions.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -39,6 +40,12 @@ export interface DocService {
 
 // The folder names DocService puts into its file URLs: "/cache/files/<folder>/...".
 const URL_PREFIX = '/cache/files/'
+
+// DocService's direct force-save entry, wired when its sources are loaded. Used when the list exports a
+// document that is still open in an editor, so the export is not the previous file on disk.
+let forceSaveCommand: ((key: string, changeInfo: Loose) => Promise<Loose>) | null = null
+let forceSaveStateCommand: ((key: string) => Promise<Loose>) | null = null
+let notModifiedCode: number | null = null
 
 export async function startDocService(options: DocServiceOptions, mount: (app: Loose) => void): Promise<DocService> {
   const { backendRoot, dataDir } = options
@@ -122,6 +129,37 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     const signingSecret = String(config.get('storage.fs.secretString'))
     patchCallsIntoThisApp(utils, cacheDir, signingSecret)
 
+    const coServer: Loose = inService('./DocsCoServer')
+    const defines: Loose = inService('../../Common/sources/commondefines')
+    const operation: Loose = inService('../../Common/sources/operationContext')
+    notModifiedCode = defines.c_oAscServerCommandErrors.NotModified
+    forceSaveCommand = (key, changeInfo) => {
+      const ctx = new operation.Context()
+      return coServer.startForceSave(
+        ctx,
+        key,
+        defines.c_oAscForceSaveTypes.Command,
+        undefined, // opt_userdata
+        undefined, // opt_formdata
+        undefined, // opt_userId
+        undefined, // opt_userConnectionId
+        undefined, // opt_userConnectionDocId
+        undefined, // opt_userIndex
+        undefined, // opt_responseKey
+        undefined, // opt_baseUrl
+        undefined, // opt_queue
+        undefined, // opt_pubsub
+        undefined, // opt_conn
+        undefined, // opt_initShardKey
+        undefined, // opt_jsonParams
+        changeInfo,
+      )
+    }
+    forceSaveStateCommand = (key) => {
+      const ctx = new operation.Context()
+      return coServer.editorData.getForceSave(ctx, key)
+    }
+
     // Files the document service makes for the editor to download — a PDF, a copy of the document —
     // come under signed URLs. A stock installation has the web server hand them out; here it is this app.
     app.get('/cache/files/*', (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -202,14 +240,36 @@ interface Converter {
   directory: string
 }
 
+/** The home directory of the account the backend runs as, whatever HOME says (macOS only). */
+function accountHome(): string {
+  try {
+    // `id -P` prints the account's line of the password file; the home directory is the field before
+    // the shell.
+    const fields = execFileSync('/usr/bin/id', ['-P'], { encoding: 'utf8' }).trim().split(':')
+    return fields.length >= 2 ? fields[fields.length - 2] : ''
+  } catch {
+    return ''
+  }
+}
+
 // Linux x86_64 is what the app ships for, so the converter is the one in the package. On a Mac it is
 // ONLYOFFICE Desktop Editors' converter, kept outside the repository; it is only for development.
 async function findConverter(packageRoot: string): Promise<Converter> {
   const directory = path.join(packageRoot, 'server', 'FileConverter', 'bin')
   const shipped = path.join(directory, 'x2t')
   if (process.platform !== 'darwin') return { binary: shipped, directory }
-  const development = path.join(os.homedir(), '.onlyoffice-dopame-dev', 'macos-converter')
-  const binary = path.join(development, 'x2t')
+  // It is looked for in the developer's home directory: the one HOME names, and the account's own — a
+  // test runs the app under a home directory of its own, where the developer's files are not.
+  const relative = path.join('.onlyoffice-dopame-dev', 'macos-converter')
+  const homes = [os.homedir()]
+  const account = accountHome()
+  if (account && !homes.includes(account)) homes.push(account)
+  let development = homes[0]
+  for (const home of homes) {
+    development = home
+    if (existsSync(path.join(home, relative, 'x2t'))) break
+  }
+  const binary = path.join(development, relative, 'x2t')
   if (!existsSync(binary)) {
     throw new Error(`no converter on this Mac: ONLYOFFICE Desktop Editors' one is expected at ${binary} (see README, local development)`)
   }
@@ -292,8 +352,14 @@ const STATUS_FORCE_SAVE_ERROR = 7
  */
 export async function reportSave(cacheDir: string, signingSecret: string, id: string, report: Loose, logger?: Loose): Promise<void> {
   const log = (level: string, text: string) => (logger ? logger[level](text) : console[level](`[backend] ${text}`))
-  log('info', `save report for ${id}: status ${report.status}` + (report.url ? ` (${report.filetype || '?'})` : ''))
+  log(
+    'info',
+    `save report for ${id}: status ${report.status}` +
+      (report.url ? ` (${report.filetype || '?'})` : '') +
+      (report.lastsave ? ` generation ${report.lastsave}` : ''),
+  )
   const final = report.status === STATUS_SAVED || report.status === STATUS_SAVE_ERROR || report.status === STATUS_CLOSED_WITHOUT_CHANGES
+  let clean = report.status === STATUS_CLOSED_WITHOUT_CHANGES
   // The session is over once this report has been dealt with: from then on the file on disk is the saved one,
   // which is what the key of the next session is made from.
   try {
@@ -310,10 +376,114 @@ export async function reportSave(cacheDir: string, signingSecret: string, id: st
     }
     const bytes = new Uint8Array(await fs.readFile(saved))
     const meta = await store.replaceOriginal(id, bytes)
-    log('info', `${meta.title} saved (${bytes.byteLength} bytes)`)
+    noteSavedReport(id, report)
+    clean = report.status === STATUS_SAVED
+    log('info', `${meta.title} saved (${bytes.byteLength} bytes, generation ${report.lastsave || 'unknown'})`)
   } finally {
-    if (final) sessionEnded(id)
+    if (final) sessionEnded(id, clean)
   }
+}
+
+const SAVE_TIMEOUT_MS = 30000
+const documentSaveQueues = new Map<string, Promise<void>>()
+
+async function beforeDeadline<T>(work: Promise<T>, deadline: number, message: string): Promise<T> {
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) throw new Error(message)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), remaining)
+  })
+  try {
+    return await Promise.race([work, expired])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+async function settleEndingDocument(id: string, deadline: number): Promise<void> {
+  const closing = endingDocument(id)
+  if (!closing) return
+  const clean = await beforeDeadline(closing, deadline, '等待上一个编辑会话结束超时')
+  if (!clean) throw new Error('上一个编辑会话没有成功保存')
+}
+
+async function saveOpenDocumentNow(id: string): Promise<void> {
+  const deadline = Date.now() + SAVE_TIMEOUT_MS
+
+  while (true) {
+    const failure = sessionFailure(id)
+    if (failure) throw new Error(failure)
+    const request = requestEditorSave(id)
+    if (!request) {
+      if (!endingDocument(id)) return
+      // The last window has gone but its final save has not. Never fall back to the preceding file.
+      await settleEndingDocument(id, deadline)
+      continue // A new editor may have opened as soon as the old session settled.
+    }
+
+    const forceSave = forceSaveCommand
+    const forceState = forceSaveStateCommand
+    if (!forceSave || !forceState) throw new Error('文档服务还没有启动')
+    try {
+      await beforeDeadline(request.done, deadline, '等待编辑器提交修改超时')
+      if (request.error) throw new Error(request.error)
+      const key = openSessionKey(id)
+      if (!key) {
+        if (request.error) throw new Error(request.error)
+        await settleEndingDocument(id, deadline)
+        continue // The final report contains the edits that every editor acknowledged before leaving.
+      }
+
+      // The editors have flushed their local changes by now. Supplying changeInfo also makes an unchanged
+      // document produce a save generation. NotModified can otherwise mean either a completed or a running
+      // conversion, so the generation below, rather than the result code alone, is the proof of completion.
+      const result = await beforeDeadline(
+        forceSave(key, {
+          user_id: 'document-save',
+          user_id_original: 'document-save',
+          user_name: '应用保存',
+          lang: 'zh',
+          change_date: Date.now(),
+        }),
+        deadline,
+        '文档服务的保存请求超时',
+      )
+      console.log(`[backend] force-save of the open document ${id}: code ${result.code}, in progress ${result.inProgress}`)
+      if (result.code !== 0 && result.code !== notModifiedCode) throw new Error(`文档服务不能保存文档（错误 ${result.code}）`)
+
+      let generation = typeof result.time === 'number' ? result.time : Number.NaN
+      let state: Loose = null
+      if (!Number.isFinite(generation) || result.code === notModifiedCode) {
+        state = await beforeDeadline(forceState(key), deadline, '读取文档保存状态超时')
+        if (!Number.isFinite(generation) && typeof state?.time === 'number') generation = state.time
+        console.log(
+          `[backend] force-save state of ${id}: started ${state?.started}, ended ${state?.ended}, generation ${state?.time}`,
+        )
+      }
+      if (!Number.isFinite(generation)) throw new Error('文档服务没有给出这次保存的编号')
+
+      // A coeditor's report or an older auto-save does not satisfy this wait. reportSave records the
+      // generation only after its bytes have completely replaced the file in the document store.
+      while (!hasSaveReport(id, key, generation)) {
+        if (Date.now() >= deadline) throw new Error('等待这次文档保存完成超时')
+        await new Promise<void>((resolve) => setTimeout(resolve, 250))
+      }
+      return
+    } finally {
+      finishEditorSave(id, request)
+    }
+  }
+}
+
+/** Serialize saves of one document so a later export always gets a fresh flush, not an answered request. */
+export function saveOpenDocument(id: string): Promise<void> {
+  const previous = documentSaveQueues.get(id) ?? Promise.resolve()
+  const saving = previous.catch(() => {}).then(() => saveOpenDocumentNow(id))
+  documentSaveQueues.set(id, saving)
+  return saving.finally(() => {
+    if (documentSaveQueues.get(id) === saving) documentSaveQueues.delete(id)
+  })
 }
 
 /** Where a file DocService hands out under "/cache/files/..." is on disk, checked against the signature in the URL. */

@@ -284,18 +284,21 @@ diff -u --label "a/$DEFINES_REL" "$DEFINES_ORIG" --label "b/$DEFINES_REL" "$DEFI
 [ "$rc" -le 1 ] || { echo "error: diff failed for $DEFINES_REL" >&2; exit 1; }
 
 echo "== [7/9] generating boot-script patch"
-# Three script lines go into each desktop editor's index.html, so that the window runs the editor as
-# its page with this app's integration script in the same window:
+# Three script lines and one stylesheet go into each desktop editor's index.html, so that the window
+# runs the editor as its page with this app's integration script in the same window:
 #   - at the start of <head>, one that keeps the messages the editor posts until the integration script
-#     has loaded (the editor could announce itself earlier), and the app's compatibility script
-#     (public/edit/compat.js), which has to be in place before any of the editor's scripts runs;
+#     has loaded (the editor could announce itself earlier), the app's compatibility script
+#     (public/edit/compat.js), which has to be in place before any of the editor's scripts runs, and its
+#     compatibility stylesheet (public/edit/compat.css), which has to be in place before the editor's
+#     controls are clicked;
 #   - the integration script itself (public/edit/boot.js), at the end of the page.
 # They are captured as a unified diff, so they can be reviewed and re-applied.
 BOOT_LINE='<script type="module" src="/edit/boot.js"></script>'
 COMPAT_LINE='<script src="/edit/compat.js"></script>'
+COMPAT_CSS_LINE='<link rel="stylesheet" href="/edit/compat.css">'
 KEEP_LINE='<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>'
 # Shell quoting inside awk programs is avoided by keeping the programs in variables.
-ADD_KEEP='{ print } !kept && index($0, "<head>") > 0 { print keep; print compat; kept = 1 }'
+ADD_KEEP='{ print } !kept && index($0, "<head>") > 0 { print keep; print compat; print style; kept = 1 }'
 ADD_BOOT='index($0, "</body>") > 0 && !done { print boot; done = 1 } { print }'
 PATCH="$VPATCH/0001-editor-page-boot-script.patch"
 : > "$PATCH"
@@ -305,10 +308,10 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   [ -f "$src" ] || { warn "index.html missing for $e, patch incomplete"; continue; }
   grep -q '<head>' "$src" || { echo "error: $src has no <head> tag to add the keeping script to" >&2; exit 1; }
   if grep -q '</body>' "$src"; then
-    awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" > "$dst.tmp"
+    awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" -v style="$COMPAT_CSS_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" > "$dst.tmp"
   else
     # Malformed HTML without a body close tag: the boot line goes at the end of the file instead.
-    { awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
+    { awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" -v style="$COMPAT_CSS_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
   fi
   mv "$dst.tmp" "$dst"
   rel="web-apps/apps/$e/main/index.html"
@@ -316,6 +319,29 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   diff -u --label "a/$rel" "$src" --label "b/$rel" "$dst" >> "$PATCH" || rc=$?
   [ "$rc" -le 1 ] || { echo "error: diff failed for $rel" >&2; exit 1; }
 done
+
+# The cell editor's normal-text insertion receives Unicode code points from the input helper, but used
+# String.fromCharCode for them. That keeps only the low 16 bits: an emoji such as U+1F600 became U+F600
+# in a cell. Use String.fromCodePoint, which is what the same file's composition path already does.
+CELL_REL=sdkjs/cell/sdk-all.js
+CELL_ORIG="$WWW/$CELL_REL"
+CELL="$VEND/$CELL_REL"
+CELL_OLD='if(Array.isArray(v))for(var G=0;G<v.length;++G){var W=String.fromCharCode(v[G]);this.Iga(W)}else W=String.fromCharCode(v),this.Iga(W);'
+CELL_NEW='if(Array.isArray(v))for(var G=0;G<v.length;++G){var W=String.fromCodePoint(v[G]);this.Iga(W)}else W=String.fromCodePoint(v),this.Iga(W);'
+python3 - "$CELL_ORIG" "$CELL" "$CELL_OLD" "$CELL_NEW" <<'PY'
+import sys
+original, target, old, new = sys.argv[1:]
+with open(original, encoding='utf8') as f:
+    source = f.read()
+if source.count(old) != 1:
+    raise SystemExit('error: the cell editor insertion pattern was not found exactly once')
+with open(target, 'w', encoding='utf8') as f:
+    f.write(source.replace(old, new))
+PY
+PATCH="$VPATCH/0004-cell-editor-non-bmp-characters.patch"
+rc=0
+diff -u --label "a/$CELL_REL" "$CELL_ORIG" --label "b/$CELL_REL" "$CELL" > "$PATCH" || rc=$?
+[ "$rc" -le 1 ] || { echo "error: diff failed for $CELL_REL" >&2; exit 1; }
 
 echo "== [8/9] verifying patches apply cleanly"
 # Self-check: apply the generated patches to pristine copies. Guards against
@@ -328,6 +354,8 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
 done
 mkdir -p "$CHECKDIR/Common/sources"
 cp "$SRC_SERVER/Common/sources/utils.js" "$SRC_SERVER/Common/sources/commondefines.js" "$CHECKDIR/Common/sources/"
+mkdir -p "$CHECKDIR/sdkjs/cell"
+cp "$WWW/sdkjs/cell/sdk-all.js" "$CHECKDIR/sdkjs/cell/sdk-all.js"
 ( cd "$CHECKDIR" && for p in "$VPATCH"/*.patch; do git apply --check "$p"; done ) || {
   echo "error: a generated patch does not apply cleanly" >&2
   exit 1
