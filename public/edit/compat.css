@@ -146,3 +146,9 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
+
+/* These arrows are absolutely positioned inline-level buttons. A block box has the same painted rect,
+ * but this runtime no longer displaces its hit target onto the combo's icon or neighbouring group. */
+.toolbar .combobox .btn.dropdown-toggle {
+  display: block !important;
+}

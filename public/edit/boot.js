@@ -28,6 +28,7 @@ let holder = null
 // What is done once everything typed is in the document's file (close the window, go back to the list).
 let afterSave = null
 let saveRequestWatchStarted = false
+let toolbarWatchStarted = false
 // The zoom of the presentation editor in percent, as it tells of it (watchSlides).
 let zoomPercent = 100
 
@@ -213,6 +214,41 @@ function redrawIcons() {
   setTimeout(() => {
     for (const icon of icons) icon.style.backgroundImage = ''
   }, 80)
+  setTimeout(compactToolbarText, 250)
+}
+
+// Upstream compacts captions when a toolbar is too wide, but a late font/layout measurement can still
+// leave one button painted over another. Use the actual hit target as the test, not the language or an
+// assumed text width, and reuse upstream's compactwidth layout only for the slots that need it.
+function compactToolbarText() {
+  const panel = document.querySelector('#toolbar .panel.active')
+  if (!panel) return
+  const slots = [...panel.querySelectorAll('.btn-slot.text.x-huge')]
+  for (let pass = 0; pass < slots.length; pass++) {
+    let repaired = false
+    for (let i = slots.length - 1; i >= 0; i--) {
+      const button = slots[i].querySelector('button')
+      if (!button) continue
+      const rect = button.getBoundingClientRect()
+      if (!(rect.width > 0 && rect.height > 0) || rect.right < 0 || rect.left > innerWidth || rect.bottom < 0 || rect.top > innerHeight) continue
+      const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      if (target && (target === button || button.contains(target))) continue
+      slots[i].classList.add('compactwidth')
+      repaired = true
+      break
+    }
+    if (!repaired) break
+  }
+}
+
+function watchToolbarTabs() {
+  if (toolbarWatchStarted) return
+  const toolbar = document.getElementById('toolbar')
+  if (!toolbar) return
+  toolbarWatchStarted = true
+  toolbar.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('.tabs a')) setTimeout(compactToolbarText, 250)
+  })
 }
 
 // The presentation editor draws each slide into a canvas of its own and copies that into the view. On a screen
@@ -352,6 +388,7 @@ function onMessage(event) {
     case 'onDocumentReady':
       say('')
       redrawIcons()
+      watchToolbarTabs()
       noticeInAbout()
       void watchEditorSaveRequests()
       if (location.pathname.includes('/presentationeditor/')) watchSlides()
