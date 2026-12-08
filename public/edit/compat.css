@@ -145,8 +145,9 @@
 /* This runtime lays such a group out taller than its content (the spreadsheet's Formula tab drew every
  * control 15px below the toolbar box, where the toolbar's own scroll box clipped them away and the
  * lower controls were out of reach of a click). Top-aligned group content keeps every cell at its
- * content height, which is how a browser lays the same toolbar out. */
-.toolbar .panel > .group:not(.flex) {
+ * content height, which is how a browser lays the same toolbar out. Scoped to that tab: every other tab
+ * keeps the alignment that was verified before. */
+.toolbar .panel[data-tab='formula'] > .group:not(.flex) {
   vertical-align: top !important;
 }
 .toolbar .box-panels {
