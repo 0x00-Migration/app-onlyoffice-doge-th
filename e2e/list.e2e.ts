@@ -1,7 +1,22 @@
 // The document list as a user meets it: create, search, rename, export, delete, keyboard focus and small windows.
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
-import { createAndOpen, documentId, hitProblems, openList, pause } from './helpers.ts'
+import { zipFiles } from '../src/backend/ooxml.ts'
+import { createAndOpen, documentId, hitProblems, openList, pause, savedFile } from './helpers.ts'
+
+const focusedId = (list: any) => list.evaluate('document.activeElement.id')
+
+test('a new document starts from the template of the system\'s language', async ({ acde, home }) => {
+  const list = await openList(acde)
+  // What the backend knows of the system's language; the runtime tells its pages "en" whatever it is.
+  const locale = await list.evaluate<string>("fetch('/api/locale').then((response) => response.json()).then((body) => body.locale)")
+  await list.locator('#new-docx').click()
+  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
+  const id = await documentId(list, '新文档.docx')
+  const styles = zipFiles(new Uint8Array(readFileSync(savedFile(home, id, 'docx'))))!.get('word/styles.xml')!.toString('utf8')
+  // The package has a template for Chinese and its default (English) one.
+  expect(styles).toContain(`<w:lang w:val="${/^zh\b/i.test(locale) ? 'zh-CN' : 'en-US'}"`)
+}, { timeout: 240_000 })
 
 test('the list handles search, rename, export, delete, focus and long names', async ({ acde, home }) => {
   const list = await openList(acde)
@@ -47,18 +62,33 @@ test('the list handles search, rename, export, delete, focus and long names', as
   await expect(list.locator('#delete-dialog')).toBeHidden()
   await expect(list.locator('td.name').filter({ hasText: '新演示文稿.pptx' })).toHaveCount(1)
 
-  // Invalid and colliding names stay in the dialog with a visible error instead of silently doing nothing.
+  // Invalid and colliding names keep the dialog open, with the reason in it: the dialog covers the rest
+  // of the page, where the status line is.
   await list.locator('button[aria-label="重命名 新演示文稿.pptx"]').click()
   await list.locator('#rename-input').fill('a/b.docx')
   await list.locator('#rename-input').press('enter')
-  await expect(list.locator('#status')).toContainText('不能包含')
+  await expect(list.locator('#rename-error')).toContainText('不能包含')
+  await expect(list.locator('#rename-input')).toHaveAttribute('aria-invalid', 'true')
+  await expect(list.locator('#rename-dialog')).toBeVisible()
+  expect(await focusedId(list)).toBe('rename-input')
+  // Tab goes round the dialog's three controls, and no further than them.
+  await list.keyboard.press('Tab')
+  await expect.poll(() => focusedId(list)).toBe('rename-cancel')
+  await list.keyboard.press('Tab')
+  await expect.poll(() => focusedId(list)).toBe('rename-save')
+  await list.keyboard.press('Tab')
+  await expect.poll(() => focusedId(list)).toBe('rename-input')
+  // Another name withdraws the reason for the last one, and Enter tries again.
+  await list.locator('#rename-input').fill('改名后的文档.docx')
+  await expect(list.locator('#rename-error')).toBeHidden()
+  await expect(list.locator('#rename-input')).not.toHaveAttribute('aria-invalid', 'true')
+  await list.locator('#rename-input').press('enter')
+  await expect(list.locator('#rename-error')).toContainText('已经有同名文档')
   await expect(list.locator('#rename-dialog')).toBeVisible()
   await list.locator('#rename-cancel').click()
+  // What was refused is not brought up again for the next document.
   await list.locator('button[aria-label="重命名 新演示文稿.pptx"]').click()
-  await list.locator('#rename-input').fill('改名后的文档.docx')
-  await list.locator('#rename-input').press('enter')
-  await expect(list.locator('#status')).toContainText('已经有同名文档')
-  await expect(list.locator('#rename-dialog')).toBeVisible()
+  await expect(list.locator('#rename-error')).toBeHidden()
   await list.locator('#rename-cancel').click()
 
   const longName = `${'很长的文件名'.repeat(8)}-${'x'.repeat(80)}.docx`
@@ -78,16 +108,79 @@ test('a document that is open cannot be deleted until its editor is closed', asy
   const editor = await createAndOpen(acde, list, '#new-docx', '新文档.docx')
   await list.locator('button[aria-label="删除 新文档.docx"]').click()
   await list.locator('#delete-confirm').click()
-  await expect(list.locator('#status')).toContainText('正在编辑')
+  // The reason is in the dialog, and it is what the keyboard goes on from: Tab reaches "不删除", and
+  // from the dialog's last control Tab comes back to its first instead of reaching the page behind.
+  await expect(list.locator('#delete-error')).toContainText('正在编辑')
   await expect(list.locator('#delete-dialog')).toBeVisible()
   await expect(list.locator('td.name').filter({ hasText: '新文档.docx' })).toHaveCount(1)
+  await expect.poll(() => focusedId(list)).toBe('delete-error')
+  await list.keyboard.press('Tab')
+  await expect.poll(() => focusedId(list)).toBe('delete-cancel')
+  await list.keyboard.press('Tab')
+  await expect.poll(() => focusedId(list)).toBe('delete-confirm')
+  await list.keyboard.press('Tab')
+  await expect.poll(() => focusedId(list)).toBe('delete-cancel')
+  await list.keyboard.press('Shift+Tab')
+  await expect.poll(() => focusedId(list)).toBe('delete-confirm')
   await list.locator('#delete-cancel').click()
   await editor.close()
   await pause(1000)
+  // The refusal of the last attempt is not shown again.
   await list.locator('button[aria-label="删除 新文档.docx"]').click()
+  await expect(list.locator('#delete-error')).toBeHidden()
   await list.locator('#delete-confirm').click()
   await expect(list.locator('#status')).toHaveText('已删除 新文档.docx')
   await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(0)
+}, { timeout: 240_000 })
+
+test('a double click makes one document, and a new document is not hidden by a search', async ({ acde }) => {
+  const list = await openList(acde)
+  await list.locator('#new-docx').dblclick()
+  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
+  // Longer than the time in which a second click is taken to be the second of a double click.
+  await pause(700)
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(1)
+
+  // The document just made is what the user goes on with: a search it does not match is cleared.
+  await list.locator('#search').fill('季度')
+  await expect(list.locator('#no-results')).toBeVisible()
+  await list.locator('#new-xlsx').click()
+  await expect(list.locator('#status')).toHaveText('已新建 新表格.xlsx')
+  await expect(list.locator('#search')).toHaveValue('')
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(2)
+  // One that matches leaves the search as it is.
+  await list.locator('#search').fill('新表格')
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(1)
+  await list.locator('#new-xlsx').click()
+  await expect(list.locator('#status')).toHaveText('已新建 新表格 2.xlsx')
+  await expect(list.locator('#search')).toHaveValue('新表格')
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(2)
+  // A renamed document stays in view in the same way.
+  await list.locator('button[aria-label="重命名 新表格 2.xlsx"]').click()
+  await list.locator('#rename-input').fill('年度总结.xlsx')
+  await list.locator('#rename-input').press('enter')
+  await expect(list.locator('#status')).toHaveText('文件名已改为 年度总结.xlsx')
+  await expect(list.locator('#search')).toHaveValue('')
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(3)
+}, { timeout: 240_000 })
+
+test('dates and failures are shown in the language of the page', async ({ acde }) => {
+  const list = await openList(acde)
+  await list.locator('#new-docx').click()
+  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
+  // The page is Chinese; its dates are too, whatever language the runtime reports.
+  await expect(list.locator('#document-rows td.time').first()).toHaveText(/^\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2}$/)
+  // What went wrong is told apart from what merely happened.
+  const colours = await list.evaluate(`(() => {
+    const status = document.getElementById('status')
+    const shown = () => getComputedStyle(status).color
+    const plain = shown()
+    status.dataset.kind = 'error'
+    const failed = shown()
+    delete status.dataset.kind
+    return { plain, failed }
+  })()`)
+  expect(colours.plain).not.toBe(colours.failed)
 }, { timeout: 240_000 })
 
 test('an exact file name wins over another document with the same stem', async ({ acde }) => {

@@ -15,13 +15,17 @@
 #   avoids rsync/tar flag differences between platforms.
 # - The upstream server source is copied as-is except for a fixed deny-list
 #   (node_modules, lockfiles, .git, tests, docs) pruned at any depth.
-# - Three content modifications are made, each recorded as a git-apply-able unified patch:
-#   two script lines in the three editor index.html files (the app's integration script), one
+# - Four content modifications are made, each recorded as a git-apply-able unified patch:
+#   four script lines in the three editor index.html files (the app's integration script), one
 #   line of the document service's sources (where it loads axios from a folder this app does
-#   not have), and the version the document service reports (a placeholder in the sources).
+#   not have), the version the document service reports (a placeholder in the sources), and
+#   the cell editor's insertion of a non-BMP character.
 # - The editors' icon sprites for high-density screens are longer than an image this runtime's
 #   decoder can decode (more than 8192 pixels a side decodes to nothing), so each of them is
 #   reduced to the largest size of the same proportions within that (tools/shrink-sprites.ts).
+# - Labels of the package's Chinese translation that are wrong or missing are corrected by key
+#   (tools/fix-zh-labels.ts); the file keeps the package's serialization, so it differs from the
+#   package's in those values and nothing else.
 
 set -euo pipefail
 
@@ -138,6 +142,13 @@ echo "== [2/9] sprites of the editors"
 # screen shows the toolbars without icons.
 command -v bun >/dev/null 2>&1 || { echo "error: bun is needed to reduce the sprites" >&2; exit 1; }
 bun "$(dirname "$0")/shrink-sprites.ts" "$VEND/web-apps"
+
+echo "== [2b/9] Chinese labels"
+# A number of labels of the package's Chinese translation are wrong or were never translated. They are
+# corrected by key, from a table of this app's, each row naming the English it translates and what the
+# package says — so that the tool stops rather than overwrite a translation the package has changed since
+# (and with it the run, through set -e).
+bun "$(dirname "$0")/fix-zh-labels.ts" "$VEND/web-apps/apps"
 
 echo "== [3/9] fonts"
 if [ -n "$FONTS" ]; then

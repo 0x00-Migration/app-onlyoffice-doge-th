@@ -216,7 +216,14 @@ export async function create(input: { title?: unknown; kind?: unknown; locale?: 
     await fs.mkdir(dir, { recursive: true })
 
     const wantedLocale = typeof input.locale === 'string' && /^[a-zA-Z-]{2,16}$/.test(input.locale) ? input.locale : 'en-US'
-    const candidates = [wantedLocale, wantedLocale.split('-')[0], 'default'].map((l) => path.join(templateRoot(), l, `new.${kind}`))
+    const language = wantedLocale.split('-')[0].toLowerCase()
+    // The package has templates for a few languages only ("default" is English): a system that says
+    // "zh" or "zh-TW" gets the one template there is in Chinese.
+    const ofTheLanguage = await fs
+      .readdir(templateRoot())
+      .then((names) => names.filter((name) => name.toLowerCase().startsWith(`${language}-`)))
+      .catch(() => [] as string[])
+    const candidates = [wantedLocale, language, ...ofTheLanguage, 'default'].map((l) => path.join(templateRoot(), l, `new.${kind}`))
     let template: string | undefined
     for (const file of candidates) {
       const ok = await fs

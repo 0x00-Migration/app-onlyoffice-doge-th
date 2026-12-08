@@ -6,7 +6,7 @@
 import { window as self } from 'acde:window'
 import { registerActions } from './actions.js'
 import { askForSystemLanguage, editorUrl } from './editor-url.js'
-import { api, createDocument, documentOf, fileNameOf, importFile, openDocumentWindow, saveToComputer } from './documents.js'
+import { api, createDocument, documentOf, fileNameOf, importFile, openDocumentWindow, request, saveToComputer } from './documents.js'
 
 // The editors are shown in the system's language (editor-url.js); it is asked for now, so that it is
 // known by the time a document is opened.
@@ -17,8 +17,16 @@ const KIND_LABEL = { docx: '文档', xlsx: '表格', pptx: '演示文稿' }
 // How long a window waits for the request it may have been opened for, and for the rest of a burst of
 // requests (files opened together from the file manager).
 const REQUEST_WAIT_MS = 300
+// Both clicks of a double click are one request; the second comes within this time of the first.
+const DOUBLE_CLICK_MS = 400
+// How long typing in the search must have paused before its result is read out.
+const SEARCH_NOTE_MS = 300
+// How long after the list went up a window still goes on to the document it was opened for, when the
+// request that says so comes only now.
+const LATE_REQUEST_MS = 5000
 
 const status = document.querySelector('#status')
+const retry = document.querySelector('#retry')
 const rows = document.querySelector('#document-rows')
 const empty = document.querySelector('#empty')
 const noResults = document.querySelector('#no-results')
@@ -27,8 +35,10 @@ const importInput = document.querySelector('#import-file')
 const renameDialog = document.querySelector('#rename-dialog')
 const renameForm = document.querySelector('#rename-form')
 const renameInput = document.querySelector('#rename-input')
+const renameError = document.querySelector('#rename-error')
 const deleteDialog = document.querySelector('#delete-dialog')
 const deleteText = document.querySelector('#delete-text')
+const deleteError = document.querySelector('#delete-error')
 
 let documents = []
 let renaming = null
@@ -40,12 +50,35 @@ let deleteBusy = false
 let renameFocus = null
 let deleteFocus = null
 let deleteRowIndex = 0
+let searchNote = null
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // State changes are written out as text, so that they can be read by anyone who cannot see the screen.
+// What went wrong is marked as such, and stays so until something else happens. Anything that is said
+// here is newer than a count of search results that has not been read out yet (see the search box).
 function say(text) {
+  clearTimeout(searchNote)
   status.textContent = text
+  status.dataset.kind = 'info'
+}
+
+function complain(text) {
+  clearTimeout(searchNote)
+  status.textContent = text
+  status.dataset.kind = 'error'
+}
+
+// A dialog says why it could not do what was asked where the user is looking, not in the status line
+// behind it. The message is an alert, so that it is read out as well.
+function showError(element, text) {
+  element.hidden = false
+  element.textContent = text
+}
+
+function hideError(element) {
+  element.hidden = true
+  element.textContent = ''
 }
 
 function formatSize(bytes) {
@@ -54,8 +87,22 @@ function formatSize(bytes) {
   return `${(bytes / 1048576).toFixed(1)} MB`
 }
 
+// This page is in Chinese, and so are its dates, whatever language the runtime reports for the system.
+const dayTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+
 function formatTime(ms) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms))
+  return dayTime.format(new Date(ms))
+}
+
+function matches(doc) {
+  const needle = search.value.trim().toLowerCase()
+  return !needle || doc.title.toLowerCase().includes(needle)
+}
+
+// A document that was just made, brought in or renamed is what the user goes on with, so its row is
+// kept in the list: a search that would hide it is cleared.
+function keepInList(title) {
+  if (!matches({ title })) search.value = ''
 }
 
 // Every button names its document, so that a button can be told apart from the same button on another row.
@@ -70,8 +117,7 @@ function actionButton(label, target, onClick) {
 
 function render() {
   rows.replaceChildren()
-  const needle = search.value.trim().toLowerCase()
-  const shown = documents.filter((doc) => !needle || doc.title.toLowerCase().includes(needle))
+  const shown = documents.filter(matches)
   for (const doc of shown) {
     const row = document.createElement('tr')
     row.dataset.id = doc.id
@@ -120,29 +166,44 @@ async function refresh() {
 }
 
 let showingList = false
+let listWentUpAt = 0
 
+// The list is asked for again by the button this shows when asking failed.
 async function showList() {
   showingList = true
+  if (!listWentUpAt) listWentUpAt = Date.now()
+  retry.hidden = true
+  say('正在加载文档列表…')
   try {
     await refresh()
     say(`共 ${documents.length} 个文档`)
   } catch (error) {
-    say(`加载文档列表失败：${error.message}`)
+    complain(`加载文档列表失败：${error.message}`)
+    retry.hidden = false
   }
 }
 
+// When the last document of a kind was made: while one is being made it is Infinity.
+const madeAt = new Map()
+
 async function newDocument(kind) {
+  const last = madeAt.get(kind)
+  if (last !== undefined && Date.now() - last < DOUBLE_CLICK_MS) return null
+  madeAt.set(kind, Infinity)
   say(`正在新建${KIND_LABEL[kind]}…`)
   let document
   try {
     ;({ document } = await createDocument(kind))
   } catch (error) {
-    say(`新建失败：${error.message}`)
+    madeAt.set(kind, 0)
+    complain(`新建失败：${error.message}`)
     return null
   }
   // The document exists even if only the list refresh failed; never report that as a failed creation.
+  keepInList(document.title)
   await refresh().catch(() => {})
   say(`已新建 ${document.title}`)
+  madeAt.set(kind, Date.now())
   return document
 }
 
@@ -153,9 +214,10 @@ async function importChosen(file) {
   try {
     doc = await importFile(file)
   } catch (error) {
-    say(`导入 ${file.name} 失败：${error.message}`)
+    complain(`导入 ${file.name} 失败：${error.message}`)
     return null
   }
+  keepInList(doc.title)
   await refresh().catch(() => {})
   say(`已导入 ${doc.title}`)
   return doc
@@ -176,7 +238,7 @@ async function openDocument(doc) {
 async function exportDocument(doc) {
   say(`正在导出 ${doc.title}…`)
   try {
-    const response = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/file`)
+    const response = await request(`/api/documents/${encodeURIComponent(doc.id)}/file`)
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
       throw new Error(body.error || `读取文件失败（HTTP ${response.status}）`)
@@ -184,7 +246,7 @@ async function exportDocument(doc) {
     const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), fileNameOf(doc))
     say(saved ? `已导出 ${saved}` : '已取消导出')
   } catch (error) {
-    say(`导出 ${doc.title} 失败：${error.message}`)
+    complain(`导出 ${doc.title} 失败：${error.message}`)
   }
 }
 
@@ -218,12 +280,36 @@ function restoreFocus(element) {
   else document.querySelector('#new-docx').focus()
 }
 
+// Tab and Shift+Tab go round the controls of a dialog that is open, and never on to the page behind it.
+// This runtime does not keep them in: from the last control of the dialog they reach the page, and from
+// a message of the dialog (which Tab does not go to) the first control of the page.
+function keepTabIn(dialog) {
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return
+    const controls = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+    const current = document.activeElement
+    const onControl = controls.indexOf(current)
+    // On a message: it stands between the controls before it and those after it.
+    const before =
+      onControl < 0 ? controls.filter((control) => current.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_PRECEDING).length : onControl
+    event.preventDefault()
+    let at = before + (event.shiftKey ? -1 : onControl < 0 ? 0 : 1)
+    if (at >= controls.length) at = 0
+    if (at < 0) at = controls.length - 1
+    controls[at].focus()
+  })
+}
+keepTabIn(renameDialog)
+keepTabIn(deleteDialog)
+
 function startRename(doc) {
   renameSerial++
   renaming = doc
   renameFocus = document.activeElement
   renameBusy = false
   document.querySelector('#rename-save').disabled = false
+  hideError(renameError)
+  renameInput.removeAttribute('aria-invalid')
   renameInput.value = doc.title
   renameDialog.showModal()
   renameInput.focus()
@@ -235,6 +321,7 @@ function cancelRename() {
   renaming = null
   renameBusy = false
   document.querySelector('#rename-save').disabled = false
+  hideError(renameError)
   if (renameDialog.open) renameDialog.close()
   restoreFocus(renameFocus)
 }
@@ -244,29 +331,44 @@ renameDialog.addEventListener('cancel', (event) => {
   cancelRename()
 })
 
+// The name is being corrected: the reason the last one was refused no longer applies.
+renameInput.addEventListener('input', () => {
+  if (!renameError.hidden) {
+    hideError(renameError)
+    renameInput.removeAttribute('aria-invalid')
+  }
+})
+
 renameForm.addEventListener('submit', async (event) => {
   event.preventDefault()
   const doc = renaming
   if (!doc || renameBusy) return
   const serial = ++renameSerial
   renameBusy = true
+  const title = renameInput.value
   const save = document.querySelector('#rename-save')
   save.disabled = true
   try {
     const { document } = await api(`/api/documents/${encodeURIComponent(doc.id)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: renameInput.value }),
+      body: JSON.stringify({ title }),
     })
     // A response for a dialog that was cancelled or replaced must not close the new one.
     if (serial !== renameSerial) return
     renaming = null
     renameDialog.close()
+    keepInList(document.title)
     await refresh().catch(() => {})
     say(`文件名已改为 ${document.title}`)
     focusRow(doc.id, '重命名')
   } catch (error) {
-    if (serial === renameSerial) say(`重命名失败：${error.message}`)
+    // Said in the dialog, which stays open for another try. A name typed meanwhile is not the one refused.
+    if (serial === renameSerial && renameInput.value === title) {
+      renameInput.setAttribute('aria-invalid', 'true')
+      showError(renameError, `重命名失败：${error.message}`)
+      if (document.activeElement !== renameInput) renameInput.focus()
+    }
   } finally {
     if (serial === renameSerial) {
       renameBusy = false
@@ -284,6 +386,7 @@ function startDelete(doc) {
   document.querySelector('#delete-confirm').disabled = false
   deleteRowIndex = Math.max(0, [...rows.querySelectorAll('tr[data-id]')].findIndex((row) => row.dataset.id === doc.id))
   deleteText.textContent = `确定删除“${doc.title}”吗？删除后无法恢复。`
+  hideError(deleteError)
   deleteDialog.showModal()
 }
 
@@ -292,6 +395,7 @@ function cancelDelete() {
   deleting = null
   deleteBusy = false
   document.querySelector('#delete-confirm').disabled = false
+  hideError(deleteError)
   if (deleteDialog.open) deleteDialog.close()
   restoreFocus(deleteFocus)
 }
@@ -317,7 +421,11 @@ document.querySelector('#delete-confirm').addEventListener('click', async () => 
     say(`已删除 ${doc.title}`)
     focusRow(null, '打开', deleteRowIndex)
   } catch (error) {
-    if (serial === deleteSerial) say(`删除 ${doc.title} 失败：${error.message}`)
+    if (serial === deleteSerial) {
+      showError(deleteError, `删除 ${doc.title} 失败：${error.message}`)
+      // The message is what is to be read and acted on now; Tab goes on to "不删除".
+      deleteError.focus()
+    }
   } finally {
     if (serial === deleteSerial) {
       deleteBusy = false
@@ -326,6 +434,7 @@ document.querySelector('#delete-confirm').addEventListener('click', async () => 
   }
 })
 document.querySelector('#delete-cancel').addEventListener('click', cancelDelete)
+retry.addEventListener('click', () => showList())
 
 document.querySelector('#new-docx').addEventListener('click', () => newDocument('docx'))
 document.querySelector('#new-xlsx').addEventListener('click', () => newDocument('xlsx'))
@@ -343,13 +452,15 @@ importInput.addEventListener('change', async () => {
       failed.push(file.name)
     }
   }
-  if (failed.length > 0) say(`已导入 ${imported} 个；导入失败：${failed.join('、')}`)
+  if (failed.length > 0) complain(`已导入 ${imported} 个；导入失败：${failed.join('、')}`)
   importInput.value = ''
 })
+// The search filters as the user types; how many documents it leaves is read out once typing pauses, not
+// after every letter.
 search.addEventListener('input', () => {
   render()
-  const shown = documents.filter((doc) => !search.value.trim() || doc.title.toLowerCase().includes(search.value.trim().toLowerCase())).length
-  say(`筛选出 ${shown} 个，共 ${documents.length} 个文档`)
+  clearTimeout(searchNote)
+  searchNote = setTimeout(() => say(`筛选出 ${documents.filter(matches).length} 个，共 ${documents.length} 个文档`), SEARCH_NOTE_MS)
 })
 
 // The licence of ONLYOFFICE Docs, of which this app is a modified version: its full text on request.
@@ -372,7 +483,7 @@ licenceButton.addEventListener('click', async () => {
     licenceButton.setAttribute('aria-expanded', 'true')
     licenceText.focus()
   } catch (error) {
-    say(`读取许可证失败：${error.message}`)
+    complain(`读取许可证失败：${error.message}`)
   } finally {
     licenceButton.disabled = false
   }
@@ -392,8 +503,24 @@ const requested = new Promise((resolve) => {
 const requests = []
 let handling = false
 
+// A window that was not told by a request what to show becomes the list. That is so for the window the
+// app starts with. It is also so for a window opened for a document when the runtime lost its request:
+// that window would stay a second list and the document would not open. What its opener left for it
+// (documents.js) tells the two apart.
+async function becomeList() {
+  const left = await request(`/api/window-notes/for/${self.id}`)
+    .then((response) => response.json())
+    .catch(() => ({}))
+  if (left.document) {
+    location.href = editorUrl(left.document.id, left.document.kind)
+    return
+  }
+  await showList()
+}
+
 self.on('request', (request) => {
-  noteRequest()
+  // A request that is nothing does not make this a window that goes on from the list.
+  if (request && typeof request === 'object') noteRequest()
   requests.push(request)
   if (!handling) handleRequests()
 })
@@ -419,13 +546,16 @@ async function handleRequests() {
         await pause(REQUEST_WAIT_MS)
         if (requests.length === 0) break
       }
-      if (failures.length > 0) say(`导入失败：${failures.join('；')}`)
-      if (docs.length === 1 && !showingList) {
+      if (failures.length > 0) complain(`导入失败：${failures.join('；')}`)
+      // A window opened for one document shows it here: when nothing else is up in it, and also when
+      // its request came late and the list went up first because of that. For this long; after it the
+      // list is one the user may be using.
+      if (docs.length === 1 && (!showingList || (docs[0].hops > 0 && Date.now() - listWentUpAt < LATE_REQUEST_MS))) {
         location.href = editorUrl(docs[0].id, docs[0].kind)
         return
       }
-      if (!showingList) await showList()
-      if (failures.length > 0) say(`导入失败：${failures.join('；')}`)
+      if (!showingList) await becomeList()
+      if (failures.length > 0) complain(`导入失败：${failures.join('；')}`)
       for (const doc of docs) await openDocument(doc)
     }
   } finally {
@@ -437,7 +567,7 @@ async function main() {
   // A window opened for a request gets it as soon as the handler above is registered; the list is not
   // loaded in such a window.
   if (await Promise.race([requested.then(() => true), pause(REQUEST_WAIT_MS)])) return
-  await showList()
+  await becomeList()
 }
 
 main()

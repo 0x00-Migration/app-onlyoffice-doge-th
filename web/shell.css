@@ -128,10 +128,26 @@ main {
   overflow-x: auto;
 }
 
-#status {
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin: 0 0 12px;
+}
+
+#status {
+  margin: 0;
   min-height: 21px;
   color: var(--muted);
+}
+
+/* What went wrong is told apart from what merely happened. */
+#status[data-kind="error"] {
+  color: var(--danger);
+}
+
+#retry {
+  padding: 2px 12px;
 }
 
 table {
@@ -188,6 +204,31 @@ td.time {
   color: var(--muted);
 }
 
+/* In a narrow window a row keeps what is done with it — its name and its buttons — in view: the three
+ * columns that only describe the document fold away, instead of the buttons hiding beyond a scroll. */
+@media (max-width: 720px) {
+  table {
+    min-width: 0;
+  }
+
+  th.kind,
+  th.size,
+  th.time,
+  td.kind,
+  td.size,
+  td.time {
+    display: none;
+  }
+
+  td.actions {
+    white-space: normal;
+  }
+
+  td.actions .row-actions {
+    flex-wrap: wrap;
+  }
+}
+
 #empty,
 #no-results {
   padding: 40px;
@@ -223,6 +264,12 @@ dialog label {
 
 dialog input {
   width: 100%;
+}
+
+/* Why the dialog cannot do what was asked, said where the user is looking. It is empty until then. */
+.dialog-error {
+  margin: 8px 0 0;
+  color: var(--danger);
 }
 
 dialog menu {

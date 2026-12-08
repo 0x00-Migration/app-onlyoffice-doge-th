@@ -9,6 +9,7 @@ import { answerEditorSave, documentIsOpen, keyToOpen, pollEditorSave, releaseDoc
 import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
 import { saveOpenDocument } from './docservice.ts'
+import { dropWindowNote, nameWindow, noteWindow, takeWindowNote } from './window-notes.ts'
 
 const MAX_BODY_BYTES = 200 * 1024 * 1024
 
@@ -133,9 +134,30 @@ export function createShell() {
         }
         return sendJson(res, { locale })
       }
-    if (!pathname.startsWith('/documents')) return sendError(res, 404, '没有这个接口')
+    if (!pathname.startsWith('/documents') && !pathname.startsWith('/window-notes')) return sendError(res, 404, '没有这个接口')
 
     try {
+      // What a window was opened for, for when the request that tells it does not arrive (window-notes.ts).
+      if (pathname === '/window-notes' && method === 'POST') {
+        const body = await readJson(req)
+        if (typeof body.by !== 'number' || typeof body.id !== 'string') throw new store.StoreError(400, '请求里要有打开方的窗口和要打开的文档')
+        const meta = await store.stat(body.id)
+        return sendJson(res, { note: noteWindow(body.by, { id: meta.id, kind: meta.kind, title: meta.title }) }, 201)
+      }
+      const noted = /^\/window-notes\/(note-\d+)$/.exec(pathname)
+      if (noted) {
+        if (method === 'DELETE') return sendJson(res, { ok: dropWindowNote(noted[1]) })
+        if (method !== 'PUT') return sendError(res, 405, '不支持的请求方法')
+        const body = await readJson(req)
+        if (typeof body.window !== 'number') throw new store.StoreError(400, '请求里要有被打开的窗口')
+        return sendJson(res, { ok: nameWindow(noted[1], body.window) })
+      }
+      const forWindow = /^\/window-notes\/for\/(\d+)$/.exec(pathname)
+      if (forWindow) {
+        if (method !== 'GET') return sendError(res, 405, '不支持的请求方法')
+        return sendJson(res, { document: takeWindowNote(Number(forWindow[1])) })
+      }
+
       if (pathname === '/documents') {
         if (method === 'GET') return sendJson(res, { documents: await store.list() })
         if (method === 'POST') return sendJson(res, { document: await store.create(await readJson(req)) }, 201)

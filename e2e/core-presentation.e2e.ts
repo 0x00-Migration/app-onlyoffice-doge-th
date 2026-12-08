@@ -3,23 +3,24 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { expect, Png, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
 import { clickAt, clickElement, createAndOpen, documentId, openExisting, openList, pause, pressKeys, saveAndClose, savedFile, toolbarIconButton } from './helpers.ts'
+import { placeholderFraction, placeholderPoint, slideRect } from './slide-geometry.ts'
 
 test('a three-slide presentation reopens and plays from the beginning', async ({ acde, home }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-pptx', '新演示文稿.pptx')
   const id = await documentId(list, '新演示文稿.pptx')
-  const viewer = await editor.evaluate<{ x: number; y: number; width: number; height: number }>(
-    "(() => { const r = document.getElementById('id_viewer').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()",
-  )
+  // Click where the placeholders are, not at fixed fractions of the window: the editor's fit zoom and
+  // the window's size move them. The blank file states every placeholder's place in its layout.
+  const blank = new Uint8Array(readFileSync(savedFile(home, id, 'pptx')))
+  const titlePoint = placeholderPoint(await slideRect(editor), placeholderFraction(blank, 'slideLayout1.xml', 'ctrTitle'))
+  const subtitlePoint = placeholderPoint(await slideRect(editor), placeholderFraction(blank, 'slideLayout1.xml', 'subTitle'))
 
   // The title placeholder of the first slide.
-  const titlePoint = { x: viewer.x + viewer.width / 2, y: viewer.y + viewer.height * 0.62 }
   await clickAt(editor, titlePoint.x, titlePoint.y)
   await pause(150)
   await clickAt(editor, titlePoint.x, titlePoint.y)
   await editor.keyboard.insertText('演示标题')
   await pause(250)
-  const subtitlePoint = { x: viewer.x + viewer.width / 2, y: viewer.y + viewer.height * 0.74 }
   await clickAt(editor, subtitlePoint.x, subtitlePoint.y)
   await pause(150)
   await clickAt(editor, subtitlePoint.x, subtitlePoint.y)
@@ -29,7 +30,7 @@ test('a three-slide presentation reopens and plays from the beginning', async ({
   // A second slide with a paragraph in its title placeholder.
   await clickElement(editor, toolbarIconButton('btn-addslide'))
   await pause(350)
-  const secondTitle = { x: viewer.x + viewer.width / 2, y: viewer.y + viewer.height * 0.2 }
+  const secondTitle = placeholderPoint(await slideRect(editor), placeholderFraction(blank, 'slideLayout2.xml', 'title'))
   await clickAt(editor, secondTitle.x, secondTitle.y)
   await pause(150)
   await clickAt(editor, secondTitle.x, secondTitle.y)
@@ -54,9 +55,12 @@ test('a three-slide presentation reopens and plays from the beginning', async ({
   const files = zipFiles(new Uint8Array(readFileSync(savedFile(home, id, 'pptx'))))!
   const slideNames = [...files.keys()].filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
   expect(slideNames.length).toBe(3)
-  expect(files.get('ppt/slides/slide1.xml')!.toString('utf8')).toContain('演示标题')
-  expect(files.get('ppt/slides/slide1.xml')!.toString('utf8')).toContain('第一页的副标题')
-  expect(files.get('ppt/slides/slide2.xml')!.toString('utf8')).toContain('第二页的正文')
+  // The texts are in the placeholders they were typed into, not merely somewhere in the slide.
+  const first = files.get('ppt/slides/slide1.xml')!.toString('utf8')
+  expect(first.split('<p:sp>').find((shape) => shape.includes('type="ctrTitle"'))).toContain('演示标题')
+  expect(first.split('<p:sp>').find((shape) => shape.includes('type="subTitle"'))).toContain('第一页的副标题')
+  const second = files.get('ppt/slides/slide2.xml')!.toString('utf8')
+  expect(second.split('<p:sp>').find((shape) => shape.includes('type="title"'))).toContain('第二页的正文')
   expect([...files.keys()].filter((name) => name.startsWith('ppt/media/')).length).toBeGreaterThan(0)
 
   const reopened = await openExisting(acde, list, '新演示文稿.pptx')

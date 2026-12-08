@@ -14,6 +14,7 @@ import {
   pressKeys,
   savedFile,
 } from './helpers.ts'
+import { placeholderFraction, placeholderPoint, slideRect } from './slide-geometry.ts'
 
 async function closeWithoutSaving(editor: any): Promise<void> {
   await clickElement(editor, "document.getElementById('file')")
@@ -60,16 +61,15 @@ test('File Close saves unsaved presentation text', async ({ acde, home }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-pptx', '新演示文稿.pptx')
   const id = await documentId(list, '新演示文稿.pptx')
-  const viewer = await editor.evaluate<{ x: number; y: number; width: number; height: number }>(
-    "(() => { const r = document.getElementById('id_viewer').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()",
-  )
-  const x = viewer.x + viewer.width / 2
-  const y = viewer.y + viewer.height * 0.62
-  await clickAt(editor, x, y)
+  // The title placeholder of the first slide, wherever the fit zoom and the window put it.
+  const blank = new Uint8Array(readFileSync(savedFile(home, id, 'pptx')))
+  const point = placeholderPoint(await slideRect(editor), placeholderFraction(blank, 'slideLayout1.xml', 'ctrTitle'))
+  await clickAt(editor, point.x, point.y)
   await pause(150)
-  await clickAt(editor, x, y)
+  await clickAt(editor, point.x, point.y)
   await editor.keyboard.insertText('未保存的演示文字')
   await closeWithoutSaving(editor)
   const files = zipFiles(new Uint8Array(readFileSync(savedFile(home, id, 'pptx'))))!
-  expect(files.get('ppt/slides/slide1.xml')!.toString('utf8')).toContain('未保存的演示文字')
+  const title = files.get('ppt/slides/slide1.xml')!.toString('utf8').split('<p:sp>').find((shape) => shape.includes('type="ctrTitle"'))
+  expect(title).toContain('未保存的演示文字')
 }, { timeout: 240_000 })

@@ -26,16 +26,19 @@
     </header>
 
     <main>
-      <p id="status" role="status" aria-live="polite">正在加载文档列表…</p>
+      <div class="status-line">
+        <p id="status" role="status" aria-live="polite">正在加载文档列表…</p>
+        <button type="button" id="retry" hidden>重试</button>
+      </div>
       <table id="documents">
         <caption class="visually-hidden">文档列表</caption>
         <thead>
           <tr>
-            <th scope="col">名称</th>
-            <th scope="col">类型</th>
-            <th scope="col">大小</th>
-            <th scope="col">修改时间</th>
-            <th scope="col">操作</th>
+            <th scope="col" class="name">名称</th>
+            <th scope="col" class="kind">类型</th>
+            <th scope="col" class="size">大小</th>
+            <th scope="col" class="time">修改时间</th>
+            <th scope="col" class="actions">操作</th>
           </tr>
         </thead>
         <tbody id="document-rows"></tbody>
@@ -47,7 +50,7 @@
     <footer class="about-licence">
       <p>
         <strong>ONLYOFFICE Docs 10.0.0</strong>，由 Ascensio System SIA 开发，许可证为 GNU Affero General Public License v3
-        及其附加条款。本应用是为适配 Dopame OS 做了修改的版本（修改于 2026-12-07），不是 ONLYOFFICE 的官方发行版。
+        及其附加条款。本应用是为适配 Dopame OS 做了修改的版本（修改于 2026-12-08），不是 ONLYOFFICE 的官方发行版。
         <button type="button" id="licence" aria-expanded="false" aria-controls="licence-text">许可证全文</button>
       </p>
       <pre id="licence-text" hidden tabindex="0" aria-label="许可证全文"></pre>
@@ -57,10 +60,11 @@
       <form id="rename-form">
         <h2 id="rename-title">重命名文档</h2>
         <label for="rename-input">文件名</label>
-        <input id="rename-input" required maxlength="200" autocomplete="off" />
+        <input id="rename-input" required maxlength="200" autocomplete="off" aria-describedby="rename-error" />
+        <p id="rename-error" class="dialog-error" role="alert" hidden></p>
         <menu>
           <li><button type="button" id="rename-cancel">取消</button></li>
-          <li><button type="submit" class="primary" id="rename-save">保存文件名</button></li>
+          <li><button type="submit" class="primary" id="rename-save">重命名</button></li>
         </menu>
       </form>
     </dialog>
@@ -68,6 +72,7 @@
     <dialog id="delete-dialog" aria-labelledby="delete-title">
       <h2 id="delete-title">删除文档</h2>
       <p id="delete-text"></p>
+      <p id="delete-error" class="dialog-error" role="alert" tabindex="-1" hidden></p>
       <menu>
         <li><button type="button" id="delete-cancel">不删除</button></li>
         <li><button type="button" class="danger" id="delete-confirm">删除</button></li>

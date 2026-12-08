@@ -8,8 +8,8 @@ import { expect, type Acde, type AppWindow } from 'acdev/test'
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export async function openList(acde: Acde, existing?: AppWindow): Promise<AppWindow> {
-  // Local audits can start the whole app in another editor language; CI normally needs no override.
-  if (process.env.E2E_EDITOR_LANG) await acde.route('**/api/locale', { json: { locale: process.env.E2E_EDITOR_LANG } })
+  // The editor's language is the system's, which the backend reads from the environment: a run with
+  // LANG=en_US.UTF-8 gets the English editors (README, "Checking the core features").
   const list = existing || (await acde.open('onlyoffice', { timeout: 90_000 }))
   await expect(list.locator('#status')).toBeVisible({ timeout: 60_000 })
   await expect.poll(() => list.locator('#status').textContent(), { timeout: 30_000 }).toMatch(/^共 \d+ 个文档/)

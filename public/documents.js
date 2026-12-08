@@ -7,12 +7,23 @@
 // when the app has one window only.
 import { open } from 'acde:open'
 import { window as self } from 'acde:window'
+import { askForSystemLanguage } from './editor-url.js'
 
 const KINDS = ['docx', 'xlsx', 'pptx']
 
+/** A request to the app's backend. The backend not answering at all is said in so many words, not in the
+ * words of a connection error. */
+export async function request(path, options) {
+  try {
+    return await fetch(path, options)
+  } catch {
+    throw new Error('无法连接到应用的后台')
+  }
+}
+
 /** A request to the backend's API: the answer as JSON, or an error saying what went wrong. */
 export async function api(path, options) {
-  const response = await fetch(path, options)
+  const response = await request(path, options)
   const body = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(body.error || `请求失败（HTTP ${response.status}）`)
   return body
@@ -23,12 +34,14 @@ export async function listDocuments() {
   return (await api('/api/documents')).documents
 }
 
-/** A blank document of the store, from ONLYOFFICE's own template. */
+/** A blank document of the store, from ONLYOFFICE's own template: the one for the system's language, which
+ * the runtime does not tell its pages (editor-url.js asks the system itself). */
 export async function createDocument(kind, title) {
+  const locale = (await askForSystemLanguage()) || navigator.language
   return api('/api/documents', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind, title, locale: navigator.language }),
+    body: JSON.stringify({ kind, title, locale }),
   })
 }
 
@@ -113,13 +126,37 @@ export async function documentOf(request) {
 /**
  * The document in a window of its own. Rejects where this app has one window only (an app run on its
  * own, without a desktop): there the caller shows the document in its own window instead.
+ *
+ * The new window is told what it was opened for by its request. This runtime loses such a request now and
+ * then when the machine is heavily loaded, and the window then stays the document list. So the document is
+ * told a second way: a note is left with the backend, naming the window once the runtime has given its
+ * number, which a window that got no request takes instead (shell.js). A note that is not taken expires.
  */
 export async function openDocumentWindow(doc) {
-  await open(
+  const note = await api('/api/window-notes', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ by: self.id, id: doc.id }),
+  })
+    .then((body) => body.note)
+    // Without the note the request is the way, as it is anyway.
+    .catch(() => null)
+  const opened = await open(
     'onlyoffice',
     { kind: 'edit-document', id: doc.id, editor: doc.kind, title: doc.title, hops: (doc.hops || 0) + 1 },
     { newWindow: true },
-  )
+  ).catch(async (error) => {
+    // No window was opened for the document: nothing is left to take the note.
+    if (note) await api(`/api/window-notes/${encodeURIComponent(note.id)}`, { method: 'DELETE' }).catch(() => {})
+    throw error
+  })
+  if (note && typeof opened.window === 'number') {
+    await api(`/api/window-notes/${encodeURIComponent(note.id)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ window: opened.window }),
+    }).catch(() => {})
+  }
 }
 
 /** A title with another extension in place of the one it has: "notes.doc" and "docx" give "notes.docx". */

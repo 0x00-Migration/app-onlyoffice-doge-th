@@ -4,7 +4,7 @@ This application is a modified version of ONLYOFFICE Docs (DocumentServer) 10.0.
 (https://github.com/ONLYOFFICE/DocumentServer, tag v10.0.0; package version 10.0.0-169),
 developed by Ascensio System SIA (https://www.onlyoffice.com/).
 
-Modifications, made for Dopame OS on 2026-12-06 and 2026-12-07 (GitHub: doge-th, with AI
+Modifications, made for Dopame OS on 2026-12-06, 2026-12-07 and 2026-12-08 (GitHub: doge-th, with AI
 assistance — see README, "AI tools"):
 
  - The document service runs inside the application's backend instead of a server of its own,
@@ -25,8 +25,19 @@ assistance — see README, "AI tools"):
    margins or block layout, the presentation galleries use explicit equivalent centering instead of
    displaced negative-automatic-margin hit geometry, non-flex toolbar groups keep their content width
    with horizontal overflow rather than overlapping long translations, and captions whose centers are
-   covered are compacted with the upstream compactwidth layout compactwidth layout
-   after the document is ready (public/edit/boot.js).
+   covered are compacted with the upstream compactwidth layout after the document is ready
+   (public/edit/boot.js). Non-flex toolbar groups are also top-aligned: this runtime lays them out
+   taller than their content, which put the spreadsheet Formula tab's controls below the toolbar
+   box, clipped and unclickable. The presentation editor opens at its fit-to-page zoom rather than
+   the fixed 100 %, and after slide changes the view is taken back to the top of the current slide
+   (public/edit/boot.js).
+ - Labels of the package's Chinese translation that were wrong or missing are corrected when the
+   files are taken from the package (tools/fix-zh-labels.ts): 115 values in the three editors'
+   zh.json, among them the spreadsheet's Sort (it said 分类, a category), the presentation's View
+   tab and its two master tabs, which were in English, and the speaker notes prompt (it said 批注,
+   a comment). Each row of the tool's table names the English and the package's text, and the
+   tool stops rather than overwrite a translation the package has changed; a corrected file is
+   the package's with those values replaced and nothing else.
  - The cell editor's Unicode insertion uses String.fromCodePoint rather than String.fromCharCode for
    the code points it receives (vendor/patches/0004-cell-editor-non-bmp-characters.patch), so non-BMP
    characters such as emoji are not corrupted in spreadsheet cells.
@@ -44,10 +55,28 @@ assistance — see README, "AI tools"):
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
    instead (public/edit/boot.js).
+ - A new document is made from the package's blank template for the system's language, which the
+   backend asks the system for itself (the runtime reports English to its pages whatever the
+   language is): zh-CN on a system in Chinese, the default (English) one elsewhere
+   (public/documents.js, src/backend/store.ts).
+ - The editors do not offer Help nor "Suggest a feature": the package's help articles are not
+   shipped (390 MB, none in Chinese) and there is nowhere to send a suggestion. Upstream's own
+   options (customization.help and suggestFeature, false) hide both entries; F1 does nothing
+   (public/edit/boot.js).
+ - The document list says why a dialog could not do what was asked inside that dialog, keeps Tab
+   inside a dialog that is open (this runtime moves it on to the page behind), offers to load the
+   list again when loading failed, makes one document of a double click, keeps a document that was
+   just made, imported or renamed in view under a search, and folds away its describing columns in
+   a narrow window (public/shell.js, web/).
+ - A window opened for a document goes by a note its opener leaves with the backend when the request
+   that tells it what to show does not arrive, which this runtime lets happen under heavy load
+   (public/documents.js, public/shell.js, src/backend/window-notes.ts).
  - End-to-end tests under e2e/ exercise the core features, keyboard input, pointer hit areas, all three
    presentation gallery menus, the document list, open-document export, unsaved and native window close,
-   and the Manager's list/read actions; tools/store-race.test.ts covers the store's concurrent writes
-   and editor-session save requests.
+   the editors' File menu, the corrected Chinese labels, slide framing, toolbar clipping and grid
+   clicks, a window whose request does not arrive, and
+   the Manager's list/read actions; tools/store-race.test.ts and tools/window-notes.test.ts cover the
+   store's concurrent writes, its choice of template, editor-session save requests and the notes.
 
 The editors' engine (sdkjs), the editors' applications (web-apps), the converter (x2t) and the
 fonts are the ones of the official package; everything of them that differs from the package

@@ -163,6 +163,11 @@ function configuration({ document: meta, editor }) {
       customization: {
         about: true,
         feedback: false,
+        // The package's help articles are not shipped: they are 390 MB and have no Chinese. The entry
+        // would only end in a load error, so the editor does not offer it. There is nowhere to send a
+        // suggested feature to either.
+        help: false,
+        suggestFeature: false,
         // The Save button and Ctrl+S write the document to its file right away.
         forcesave: true,
         goback: { requestClose: true },
@@ -311,6 +316,8 @@ function watchSlides() {
           probeContext.clearRect(0, 0, 1, 1)
           probeContext.drawImage(page, page.width >> 1, page.height >> 1, 1, 1, 0, 0, 1, 1)
           if (probeContext.getImageData(0, 0, 1, 1).data[3] === 0) {
+            // This zoom round trip reports zoom changes of its own; slide reframing keeps out of it.
+            zoomCureUntil = Date.now() + 1200
             editor.zoom(zoomPercent + 1)
             editor.zoom(zoomPercent)
             editor.Undo()
@@ -326,10 +333,80 @@ function watchSlides() {
   }
 }
 
+// When the current slide changes — a thumbnail pick, adding, duplicating or deleting a slide, undo or
+// redo of those, a zoom — the editor draws the slide vertically centred. Once the user has zoomed in
+// past the fit zoom this app asks for on open, the slide is taller than the view and the centred
+// position hides the top of the slide, where the title placeholder is. After such an event the view
+// is scrolled back to the top of the current slide: that is where the engine itself puts the view
+// when the user wheels up within a slide, and a scroll that stays inside one slide's range cannot
+// change the current slide again, so nothing here moves what the user reads.
+let slideFramingWatched = false
+let thumbPickedAt = 0
+let zoomCureUntil = 0
+
+function slideFramingApi() {
+  const api = window.Asc && window.Asc.editor
+  if (!api || typeof api.ViewScrollToY !== 'function' || typeof api.GetDocHeightPx !== 'function' || typeof api.getCountPages !== 'function') return null
+  const count = api.getCountPages()
+  const height = api.GetDocHeightPx()
+  if (!(count > 0) || !(height > 0)) return null
+  // The slides are stacked without gaps: a slide's top is its index times one slide's share of the
+  // total height. The engine clamps any smaller scroll value to this top as well.
+  const page = typeof api.getCurrentPage === 'function' ? Math.max(0, api.getCurrentPage()) : 0
+  return { api, top: page * Math.floor(height / count) }
+}
+
+function reframeSlideSoon() {
+  // The editor repaints the changed slide at its centred position first; scroll once that has happened.
+  for (const delay of [250, 700]) {
+    setTimeout(() => {
+      if (fullScreen || Date.now() < zoomCureUntil) return
+      const framed = slideFramingApi()
+      // The notes and master pages draw a document of their own; their framing is their own.
+      if (!framed || (typeof framed.api.asc_IsSlidePageMode === 'function' && !framed.api.asc_IsSlidePageMode())) return
+      framed.api.ViewScrollToY(framed.top)
+    }, delay)
+  }
+}
+
+function watchSlideFraming() {
+  if (slideFramingWatched) return
+  const api = window.Asc && window.Asc.editor
+  if (!api || typeof api.asc_registerCallback !== 'function') return
+  slideFramingWatched = true
+  // A pick on a thumbnail changes the current slide without changing the slide count. A wheel crossing
+  // between slides reports the current slide too, and there the engine's own follow-on position is the
+  // wanted one: remember the picks, so the next current-slide event is known to be a user's pick.
+  let thumbPanel = null
+  const bindThumbPicks = (attempt = 0) => {
+    thumbPanel = thumbPanel || document.getElementById('id_panel_thumbnails')
+    if (!thumbPanel) {
+      if (attempt < 20) setTimeout(() => bindThumbPicks(attempt + 1), 500)
+      return
+    }
+    const picked = () => {
+      thumbPickedAt = Date.now()
+    }
+    thumbPanel.addEventListener('pointerdown', picked, true)
+    thumbPanel.addEventListener('mousedown', picked, true)
+  }
+  bindThumbPicks()
+  api.asc_registerCallback('asc_onCountPages', () => reframeSlideSoon())
+  api.asc_registerCallback('asc_onCurrentPage', () => {
+    if (Date.now() - thumbPickedAt < 1500) reframeSlideSoon()
+  })
+  api.asc_registerCallback('asc_onZoomChange', (percent) => {
+    // The editor never posts this event as a message, so the zoom that watchSlides puts back on a
+    // wedged canvas would stay the configured 100 % instead of the zoom the user is at.
+    if (typeof percent === 'number') zoomPercent = percent
+    if (Date.now() >= zoomCureUntil) reframeSlideSoon()
+  })
+}
+
 // ONLYOFFICE Docs is used here in a modified version, and its licence asks a modified version to say so
 // where the user can see it, with the licence within reach: the editor's About box says it, and shows
 // the licence's full text (the backend's /license.txt) on request.
-const MODIFIED_ON = '2026-12-07'
+const MODIFIED_ON = '2026-12-08'
 
 function noticeInAbout(attempt = 0) {
   const app = window.DE || window.PE || window.SSE
@@ -426,7 +503,23 @@ function onMessage(event) {
       watchToolbarTabs()
       noticeInAbout()
       void watchEditorSaveRequests()
-      if (location.pathname.includes('/presentationeditor/')) watchSlides()
+      if (location.pathname.includes('/presentationeditor/')) {
+        // The configured zoom of 100 % is taller than these windows, and the editor then frames the
+        // slide so that its top — the title placeholder — is off the view, on open and after every
+        // slide change. Ask for the editor's own fit zoom instead: it shows the whole slide, and the
+        // editor keeps re-fitting it when the window changes size. The editor applies the configured
+        // zoom when the document has loaded, which can come after this event, so the fit is asked
+        // for again shortly after — a repeated fit that changes nothing is fine.
+        const fitSlides = (attempt = 0) => {
+          const slideApi = window.Asc && window.Asc.editor
+          if (!slideApi || typeof slideApi.zoomFitToPage !== 'function') return
+          slideApi.zoomFitToPage()
+          if (attempt < 2) setTimeout(() => fitSlides(attempt + 1), 700)
+        }
+        fitSlides()
+        watchSlides()
+        watchSlideFraming()
+      }
       break
     case 'asc_onZoomChange':
       if (msg.data && typeof msg.data.percent === 'number') zoomPercent = msg.data.percent
@@ -550,7 +643,7 @@ async function leaveThen(after) {
     after()
     return
   }
-  say('正在保存…')
+  say('正在保存…', 'info')
   afterSave = after
   const deadline = Date.now() + 35000
   try {

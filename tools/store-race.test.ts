@@ -242,3 +242,29 @@ test('a closing session settles cleanly or reports its failed final save', async
   sessions.releaseDocument(second.id, recovered.holder, true)
   sessions.sessionEnded(second.id, true)
 })
+
+test('a blank document is the template of its language, or the one template there is of that language', async () => {
+  // The templates are next to the repository's root; the store looks for them next to itself.
+  const root = store.resourceDirectory()
+  store.setResourceRoot(path.join(import.meta.dir, '..'))
+  const templates = path.join(store.resourceDirectory(), 'vendor', 'onlyoffice', 'document-templates', 'new')
+  const templateBytes = async (name: string, kind: string) => new Uint8Array(await fs.readFile(path.join(templates, name, `new.${kind}`)))
+  const made = async (kind: 'docx' | 'xlsx' | 'pptx', locale: string) => {
+    const meta = await store.create({ kind, locale })
+    return new Uint8Array(await fs.readFile(path.join(store.DOCS_DIR, meta.id, `original.${kind}`)))
+  }
+  try {
+    // Chinese, however the system says it: with its region, as the language alone, as another region.
+    for (const locale of ['zh-CN', 'zh', 'zh-TW']) {
+      for (const kind of ['docx', 'xlsx', 'pptx'] as const) {
+        expect(Buffer.from(await made(kind, locale)).equals(Buffer.from(await templateBytes('zh-CN', kind))), `${kind} for ${locale}`).toBe(true)
+      }
+    }
+    // A language without a template of its own gets the default one, as does one that is not said.
+    for (const locale of ['en', 'en-GB', 'fr', undefined]) {
+      expect(Buffer.from(await made('docx', locale as string)).equals(Buffer.from(await templateBytes('default', 'docx'))), `docx for ${locale}`).toBe(true)
+    }
+  } finally {
+    store.setResourceRoot(root)
+  }
+})

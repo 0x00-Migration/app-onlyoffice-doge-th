@@ -1,7 +1,9 @@
 // A UI walk through the three editors: every toolbar tab, a context menu, dialogs and the presentation's
 // design panel and slide show. The assertions are about where a click lands, not only about a screenshot.
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
-import { clickAt, clickElement, createAndOpen, fileItem, hitProblems, openList, pause } from './helpers.ts'
+import { clickAt, clickElement, createAndOpen, documentId, fileItem, hitProblems, openList, pause, savedFile } from './helpers.ts'
+import { placeholderFraction, placeholderPoint, slideRect } from './slide-geometry.ts'
 
 async function everyTab(editor: any, ignore = ''): Promise<void> {
   const ids = await editor.evaluate(`[...document.querySelectorAll('#toolbar .tabs a')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => a.id)`)
@@ -83,7 +85,7 @@ test('the spreadsheet editor keeps its toolbar and PDF settings dialog clickable
   await editor.keyboard.press('escape')
 }, { timeout: 240_000 })
 
-test('the presentation editor responds across tabs, design and the slide show', async ({ acde }) => {
+test('the presentation editor responds across tabs, design and the slide show', async ({ acde, home }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-pptx', '新演示文稿.pptx')
   // All three auto-width galleries: the arrow is both a correct hit target and a working menu button.
@@ -94,9 +96,10 @@ test('the presentation editor responds across tabs, design and the slide show', 
   ]) {
     if (tab === 'animate') {
       // Animation is disabled until an object is selected: give the title real content and select it.
-      const viewer = await editor.evaluate("(() => { const r = document.getElementById('id_viewer').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height * 0.62 } })()")
-      await clickAt(editor, viewer.x, viewer.y)
-      await clickAt(editor, viewer.x, viewer.y)
+      const blank = new Uint8Array(readFileSync(savedFile(home, await documentId(list, '新演示文稿.pptx'), 'pptx')))
+      const point = placeholderPoint(await slideRect(editor), placeholderFraction(blank, 'slideLayout1.xml', 'ctrTitle'))
+      await clickAt(editor, point.x, point.y)
+      await clickAt(editor, point.x, point.y)
       await editor.keyboard.insertText('可选中的动画对象')
       await editor.keyboard.press('escape')
       await pause(300)
