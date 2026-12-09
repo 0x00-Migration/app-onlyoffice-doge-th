@@ -1,7 +1,8 @@
 // The window must keep painting after a picture is inserted and after slide changes. This runtime can
 // stop producing frames: the editor's DOM and the saved document are fine, but the toolbar, the
 // thumbnails and the slide are not drawn. The app's one-pixel window nudge is what makes it paint again.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import path from 'node:path'
 import { expect, Png, test } from 'acdev/test'
 import { clickAt, clickElement, createAndOpen, documentId, openList, pause, savedFile, toolbarIconButton } from './helpers.ts'
 import { placeholderFraction, placeholderPoint, slideRect } from './slide-geometry.ts'
@@ -18,8 +19,10 @@ function nonWhite(image: any, x0: number, y0: number, x1: number, y1: number): n
 }
 
 /** Non-white pixels in the toolbar, the thumbnails and the slide, from a real screenshot of the window. */
-async function paintedRegions(editor: any, label: string): Promise<{ toolbar: number; thumbnails: number; slide: number }> {
-  const shot = await editor.screenshot({ path: `/tmp/fix-evidence/pe-repaint-${label}.png` })
+async function paintedRegions(editor: any, home: string, label: string): Promise<{ toolbar: number; thumbnails: number; slide: number }> {
+  const dir = path.join(home, 'repaint-shots')
+  mkdirSync(dir, { recursive: true })
+  const shot = await editor.screenshot({ path: path.join(dir, `${label}.png`) })
   const image = Png.decode(shot.png)
   const [innerW, innerH] = await editor.evaluate<[number, number]>('[innerWidth, innerHeight]')
   const sx = image.width / innerW
@@ -33,8 +36,8 @@ async function paintedRegions(editor: any, label: string): Promise<{ toolbar: nu
   }
 }
 
-async function expectPainted(editor: any, label: string): Promise<void> {
-  const regions = await paintedRegions(editor, label)
+async function expectPainted(editor: any, home: string, label: string): Promise<void> {
+  const regions = await paintedRegions(editor, home, label)
   expect(regions.toolbar, `${label}: the toolbar is not painted`).toBeGreaterThan(400)
   expect(regions.thumbnails, `${label}: the thumbnails are not painted`).toBeGreaterThan(50)
   expect(regions.slide, `${label}: the slide is not painted`).toBeGreaterThan(400)
@@ -71,9 +74,9 @@ test('the presentation keeps painting after a picture and after slide changes', 
   await clickElement(editor, toolbarIconButton('btn-insertimage'))
   await clickElement(editor, "[...document.querySelectorAll('.menu-item')].filter((e) => e.getBoundingClientRect().width > 0).find((e) => /来自文件|from file/i.test(e.textContent))")
   await pause(1500)
-  await expectPainted(editor, 'after-insert')
+  await expectPainted(editor, home, 'after-insert')
   await pause(3000)
-  await expectPainted(editor, 'after-insert-later')
+  await expectPainted(editor, home, 'after-insert-later')
 
   // Add, duplicate, delete, undo, redo and zoom: the window must go on painting through them.
   await clickElement(editor, toolbarIconButton('btn-addslide'))
@@ -82,5 +85,5 @@ test('the presentation keeps painting after a picture and after slide changes', 
   await pause(700)
   await editor.evaluate("Asc.editor.zoom(80); 'ok'")
   await pause(1000)
-  await expectPainted(editor, 'after-add-zoom')
+  await expectPainted(editor, home, 'after-add-zoom')
 }, { timeout: 300_000 })

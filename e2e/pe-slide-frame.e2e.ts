@@ -3,7 +3,7 @@
 // fits; after zooming in past that, the slide is taller than the view and the title's band must
 // still be on screen. The engine reports where it copies the slide onto the view canvas, and the
 // saved file proves where typed text went.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
 import { clickAt, clickElement, editorReady, openList, pause, pressKeys, savedFile, toolbarIconButton } from './helpers.ts'
@@ -56,7 +56,7 @@ async function expectTitleVisible(editor: any, label: string): Promise<{ page: n
   const { slide, viewer } = await slideOnScreen(editor)
   const titleTop = slide[1] + slide[3] * 0.08
   const titleBottom = slide[1] + slide[3] * 0.45
-  const shot = `/tmp/fix-evidence/pe/frame-${label}.png`
+  const shot = `${home}/frames/frame-${label}.png`
   try {
     await editor.screenshot({ path: shot })
   } catch {}
@@ -70,7 +70,7 @@ async function expectTitleVisible(editor: any, label: string): Promise<{ page: n
  * image carries a shadow band of about ten pixels around the slide itself, hence the tolerance. */
 async function expectSlideFits(editor: any, label: string): Promise<void> {
   const { slide, viewer } = await slideOnScreen(editor)
-  const shot = `/tmp/fix-evidence/pe/frame-${label}.png`
+  const shot = `${home}/frames/frame-${label}.png`
   const why = `slide ${Math.round(slide[0])},${Math.round(slide[1])} ${Math.round(slide[2])}x${Math.round(slide[3])}, viewer ${Math.round(viewer[0])},${Math.round(viewer[1])} ${Math.round(viewer[2])}x${Math.round(viewer[3])}; shot ${shot}`
   expect(slide[1], `${label}: the slide's top is above the view — ${why}`).toBeGreaterThanOrEqual(viewer[1] - 12)
   expect(slide[1] + slide[3], `${label}: the slide's bottom is below the view — ${why}`).toBeLessThanOrEqual(viewer[1] + viewer[3] + 12)
@@ -112,6 +112,7 @@ async function lastThumbnailMenu(editor: any, itemText: RegExp): Promise<void> {
 }
 
 test('the current slide keeps its title visible across slide changes', async ({ app, acde, home }) => {
+  mkdirSync(`${home}/frames`, { recursive: true })
   const win = await openList(acde, app)
   // A desktop run keeps the app's own window size (1280x860); a standalone run is set here.
   if (app) await win.resize(1280, 800)
