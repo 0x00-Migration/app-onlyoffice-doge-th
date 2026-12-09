@@ -75,7 +75,7 @@ jobs:
             e2e/close-window.e2e.ts e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
             e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts \
             e2e/input.e2e.ts e2e/list.e2e.ts e2e/manager.e2e.ts e2e/ui.e2e.ts e2e/editor-menu.e2e.ts \
-            e2e/open-window.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
+            e2e/open-window.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/pe-repaint.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
       - name: Run the standalone startup, narrow-window and recovery checks
         run: acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts e2e/recovery.e2e.ts --workers 1 --retries 1 --timeout 240000
       - name: Keep the test evidence
@@ -119,7 +119,7 @@ jobs:
           acdev test --desktop e2e/desk --workers 1 --retries 1 --timeout 300000 \
             e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
             e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts e2e/labels.e2e.ts \
-            e2e/chinese-template.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
+            e2e/chinese-template.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/pe-repaint.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
       - name: Keep the test evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

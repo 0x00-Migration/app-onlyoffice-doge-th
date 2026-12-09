@@ -163,6 +163,12 @@ function render() {
 async function refresh() {
   documents = (await api('/api/documents')).documents
   render()
+  // A count must not go stale when a document is made behind the list's back (an action of the assistant,
+  // a file brought in from elsewhere). Only a count is replaced; what an operation said stays.
+  if (/^共 \d+ 个文档$/.test(status.textContent)) say(`共 ${documents.length} 个文档`)
+  else if (/^筛选出 \d+ 个，共 \d+ 个文档$/.test(status.textContent)) {
+    say(`筛选出 ${documents.filter(matches).length} 个，共 ${documents.length} 个文档`)
+  }
 }
 
 let showingList = false

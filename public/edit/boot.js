@@ -288,6 +288,18 @@ function watchToolbarTabs() {
   })
 }
 
+// This runtime sometimes stops painting the editor's window altogether: the DOM and the saved document
+// are fine, but the toolbar, the thumbnails and the slide are no longer drawn. Resizing the window by one
+// pixel and back is what makes it paint again — a relayout, and no change to the document.
+let repaintNudgeAt = 0
+function nudgeWindowForRepaint() {
+  if (Date.now() - repaintNudgeAt < 1500) return
+  repaintNudgeAt = Date.now()
+  const width = innerWidth
+  self.setBounds({ width: width - 1 })
+  setTimeout(() => self.setBounds({ width }), 60)
+}
+
 // The presentation editor draws each slide into a canvas of its own and copies that into the view. On a screen
 // with two device pixels per CSS pixel that canvas is a large one (2701x1581), and this runtime stops accepting
 // what is drawn on it once the page has had its fill: after some ten redraws in a row — a longer text typed into
@@ -318,6 +330,7 @@ function watchSlides() {
           if (probeContext.getImageData(0, 0, 1, 1).data[3] === 0) {
             // This zoom round trip reports zoom changes of its own; slide reframing keeps out of it.
             zoomCureUntil = Date.now() + 1200
+            nudgeWindowForRepaint()
             editor.zoom(zoomPercent + 1)
             editor.zoom(zoomPercent)
             editor.Undo()
@@ -331,6 +344,36 @@ function watchSlides() {
     }
     return drawn
   }
+}
+
+// The spreadsheet's grid is repainted in chunks when it is scrolled, and this runtime can leave the old
+// chunks on screen: the painted row numbers no longer match the rows they are on. A one-pixel resize of
+// the window and back makes it paint the grid correctly again (see nudgeWindowForRepaint).
+function watchGridRepaints() {
+  const nudge = () => setTimeout(nudgeWindowForRepaint, 300)
+  document.addEventListener(
+    'wheel',
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (target && target.closest('#editor_sdk, #ws-canvas, #ws-canvas-outer')) nudge()
+    },
+    true,
+  )
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === 'PageDown' || event.key === 'PageUp') nudge()
+    },
+    true,
+  )
+  document.addEventListener(
+    'pointerup',
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (target && target.closest('#ws-v-scrollbar, #ws-h-scrollbar')) nudge()
+    },
+    true,
+  )
 }
 
 // When the current slide changes — a thumbnail pick, adding, duplicating or deleting a slide, undo or
@@ -365,6 +408,7 @@ function reframeSlideSoon() {
       // The notes and master pages draw a document of their own; their framing is their own.
       if (!framed || (typeof framed.api.asc_IsSlidePageMode === 'function' && !framed.api.asc_IsSlidePageMode())) return
       framed.api.ViewScrollToY(framed.top)
+      nudgeWindowForRepaint()
     }, delay)
   }
 }
@@ -503,6 +547,7 @@ function onMessage(event) {
       watchToolbarTabs()
       noticeInAbout()
       void watchEditorSaveRequests()
+      if (location.pathname.includes('/spreadsheeteditor/')) watchGridRepaints()
       if (location.pathname.includes('/presentationeditor/')) {
         // The configured zoom of 100 % is taller than these windows, and the editor then frames the
         // slide so that its top — the title placeholder — is off the view, on open and after every

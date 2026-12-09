@@ -191,3 +191,22 @@ test('an exact file name wins over another document with the same stem', async (
   const answer = await acde.action('onlyoffice', 'open-document', { title: '报告.docx' })
   expect(answer).toMatchObject({ ok: true, output: { document: { title: '报告.docx', kind: 'docx' }, shown: true } })
 }, { timeout: 240_000 })
+
+test('the count of documents stays true when one is made behind the list\'s back', async ({ acde }) => {
+  const list = await openList(acde)
+  await expect(list.locator('#status')).toHaveText('共 0 个文档')
+  // The assistant's action makes a document: the row appears, and the count must not stay 0.
+  await acde.action('onlyoffice', 'create-document', { kind: 'docx', title: '外部新建.docx' })
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(1)
+  await expect(list.locator('#status')).toHaveText('共 1 个文档')
+  await acde.action('onlyoffice', 'create-document', { kind: 'xlsx', title: '外部新建表格.xlsx' })
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(2)
+  await expect(list.locator('#status')).toHaveText('共 2 个文档')
+  // A filtered count stays true too, and what an operation said is not overwritten by it.
+  await list.locator('#search').fill('外部新建表格')
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(1)
+  await expect(list.locator('#status')).toHaveText('筛选出 1 个，共 2 个文档')
+  await acde.action('onlyoffice', 'create-document', { kind: 'docx', title: '外部再建.docx' })
+  await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(1)
+  await expect(list.locator('#status')).toHaveText('筛选出 1 个，共 3 个文档')
+}, { timeout: 240_000 })
