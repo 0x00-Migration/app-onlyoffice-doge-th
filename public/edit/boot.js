@@ -93,11 +93,14 @@ function openInEditor() {
 
 // A runtime message can very occasionally be lost before the editor has installed its own listener.
 // Until the document is ready the user cannot have edited it, so repeating the same init/open is safe.
+// Keep trying for a while: on a slow machine the editor's scripts take a while to load, and the message
+// that opens the document only lands once that has happened. Give up only after a minute and a half.
+const OPEN_RETRY_LIMIT = 12
 function scheduleOpenRetry() {
   if (openRetryTimer) clearTimeout(openRetryTimer)
   openRetryTimer = setTimeout(() => {
     if (documentReady) return
-    if (openRetryCount >= 2) {
+    if (openRetryCount >= OPEN_RETRY_LIMIT) {
       say('文档打开超时，请关闭窗口后重试。')
       return
     }
@@ -780,6 +783,8 @@ async function main() {
     say('没有指定要打开的文档。')
     return
   }
+  console.log('[boot] start', documentId, location.href)
+  window.addEventListener('pagehide', () => console.log('[boot] pagehide', location.href))
   window.addEventListener('message', onMessage)
   // Where this window goes on from the document, it names the system's language (editor-url.js).
   askForSystemLanguage()

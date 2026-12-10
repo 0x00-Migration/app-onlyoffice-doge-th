@@ -56,9 +56,10 @@ assistance — see README, "AI tools"):
    are awaited, and completion is matched to the editing session key and force-save generation after the
    file reaches the store — not to another editor's save or merely the editor's modified flag
    (public/edit/boot.js, public/documents.js, src/backend/docservice.ts, sessions.ts, shell-routes.ts).
- - Editor startup retries the same init/openDocument messages at most twice, only while the document is
-   not ready and cannot yet have user edits, and reports a timeout instead of leaving Loading forever
-   (public/edit/boot.js).
+ - Editor startup retries the same init/openDocument messages until the document is ready (bounded by
+   about 96 s), only while the document is not ready and cannot yet have user edits, and reports a timeout
+   instead of leaving Loading forever. A session in which no editor ever loaded the document is settled as
+   clean on that timeout too (public/edit/boot.js, src/backend/sessions.ts).
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
    instead (public/edit/boot.js).
