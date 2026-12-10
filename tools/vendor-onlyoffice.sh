@@ -25,7 +25,9 @@
 #   reduced to the largest size of the same proportions within that (tools/shrink-sprites.ts).
 # - Labels of the package's Chinese translation that are wrong or missing are corrected by key
 #   (tools/fix-zh-labels.ts); the file keeps the package's serialization, so it differs from the
-#   package's in those values and nothing else.
+#   package's in those values and nothing else. The same tool also writes the symbol-table dialog's
+#   Simplified Chinese range names (resources/symboltable/zh.json), which the package only ships
+#   in Russian and Traditional Chinese.
 
 set -euo pipefail
 
