@@ -45,6 +45,9 @@ assistance — see README, "AI tools"):
  - The cell editor's Unicode insertion uses String.fromCodePoint rather than String.fromCharCode for
    the code points it receives (vendor/patches/0004-cell-editor-non-bmp-characters.patch), so non-BMP
    characters such as emoji are not corrupted in spreadsheet cells.
+ - A session in which no editor ever loaded the document is settled as clean when it ends: a stuck
+   startup has nothing to save, so ending it must not block reopening with a save-failed error
+   (src/backend/sessions.ts, docservice.ts).
  - The document store serializes writes per document, uses unique temporary names, gives new and imported
    documents distinct names, refuses invalid or colliding renames, and refuses to delete a document whose
    editor is still open (src/backend/store.ts, sessions.ts, shell-routes.ts).

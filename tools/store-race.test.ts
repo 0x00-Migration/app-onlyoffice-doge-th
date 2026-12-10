@@ -243,6 +243,19 @@ test('a closing session settles cleanly or reports its failed final save', async
   sessions.sessionEnded(second.id, true)
 })
 
+// A session whose editor never loaded the document has nothing to save: its end on the timeout is not a
+// failed save, and it must not block reopening with a 503.
+test('a session in which no editor loaded the document ends clean on timeout', async () => {
+  const doc = await makeDocument('ending-never-loaded.docx')
+  const opened = await sessions.keyToOpen(doc.id)
+  sessions.releaseDocument(doc.id, opened.holder)
+  await expect(sessions.endingDocument(doc.id)!).resolves.toBe(true)
+  expect(sessions.sessionFailure(doc.id)).toBeNull()
+  const reopened = await sessions.keyToOpen(doc.id)
+  sessions.releaseDocument(doc.id, reopened.holder, true)
+  sessions.sessionEnded(doc.id, true)
+}, { timeout: 30_000 })
+
 test('a blank document is the template of its language, or the one template there is of that language', async () => {
   // The templates are next to the repository's root; the store looks for them next to itself.
   const root = store.resourceDirectory()

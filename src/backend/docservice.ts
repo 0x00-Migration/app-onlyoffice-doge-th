@@ -18,7 +18,7 @@ import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import { INTERNAL_HOST, PAGE_ORIGIN, isInternalUrl, parseInternalUrl } from './urls.ts'
 import * as store from './store.ts'
-import { endingDocument, finishEditorSave, hasSaveReport, noteSavedReport, openSessionKey, requestEditorSave, sessionEnded, sessionFailure } from './sessions.ts'
+import { endingDocument, finishEditorSave, hasSaveReport, noteEditorOpened, noteSavedReport, openSessionKey, requestEditorSave, sessionEnded, sessionFailure } from './sessions.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -366,6 +366,7 @@ export async function reportSave(cacheDir: string, signingSecret: string, id: st
   )
   const final = report.status === STATUS_SAVED || report.status === STATUS_SAVE_ERROR || report.status === STATUS_CLOSED_WITHOUT_CHANGES
   let clean = report.status === STATUS_CLOSED_WITHOUT_CHANGES
+  if (report.status === 1) noteEditorOpened(id)
   // The session is over once this report has been dealt with: from then on the file on disk is the saved one,
   // which is what the key of the next session is made from.
   try {

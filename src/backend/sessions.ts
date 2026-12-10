@@ -19,6 +19,10 @@ const holders = new Map<string, Set<string>>()
 // A closing session resolves true only after a final save or a clean "closed without changes" report.
 // A timeout or a save error resolves false: an export must not mistake either for a completed save.
 const ending = new Map<string, { promise: Promise<boolean>; done: (clean: boolean) => void }>()
+// The sessions in which an editor actually loaded the document (the document service reported status 1).
+// A session that never got that far has nothing to save: its end is not a failed save, and it must not
+// keep the document from being opened again (a stuck startup's recovery reload depends on that).
+const openedSessions = new Set<string>()
 // A failed final settlement outlives the ending entry. Otherwise the next export or reopen would see
 // "no open session" and silently use the previous original. Only a later clean report clears this.
 const sessionFailures = new Map<string, string>()
@@ -95,10 +99,18 @@ export function releaseDocument(id: string, holder: unknown, settled = false): v
       recordSessionSettlement(id, clean)
       resolve(clean)
       if (ending.get(id)?.promise === promise) ending.delete(id)
+      openedSessions.delete(id)
     }
   })
-  const timer = setTimeout(() => finish(false), ENDING_WAIT_MS)
+  // Only the timeout path is relaxed for a session whose editor never loaded the document: that session
+  // has nothing to save, so its end is not a failed save. A reported save failure is a failure either way.
+  const timer = setTimeout(() => finish(!openedSessions.has(id)), ENDING_WAIT_MS)
   ending.set(id, { promise, done: finish })
+}
+
+/** The document service reported an editor loading the document (status 1). */
+export function noteEditorOpened(id: string): void {
+  openedSessions.add(id)
 }
 
 /** The final settlement of the session whose last window has gone, if there is one. */
@@ -194,6 +206,7 @@ export function sessionEnded(id: string, clean: boolean): void {
   recordSessionSettlement(id, clean)
   sessionKeys.delete(id)
   holders.delete(id)
+  openedSessions.delete(id)
   const requested = editorSaves.get(id)
   if (requested) {
     if (!clean) requested.error ||= '编辑会话的最后保存失败了'
