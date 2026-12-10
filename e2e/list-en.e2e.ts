@@ -2,10 +2,8 @@
 // status line, dates, dialogs and the editor it opens are English when the system says English
 // (LANG=en_US.UTF-8 acdev test --desktop e2e/desk --workers 1 --timeout 300000 e2e/list-en.e2e.ts).
 // Under a Chinese LANG these tests do not apply and are skipped.
-import { expect, test } from 'acdev/test'
-import { editorReady, openList, pause } from './helpers.ts'
-
-const enTest = /^en/i.test(process.env.LANG || '') ? test : test.skip
+import { expect } from 'acdev/test'
+import { editorReady, enTest, openList, pause } from './helpers.ts'
 
 // The helpers' createAndOpen says the list's Chinese words, so this file makes its own English way in.
 async function createAndOpenEnglish(acde: any, list: any, button: string, title: string) {

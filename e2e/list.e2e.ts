@@ -1,12 +1,12 @@
 // The document list as a user meets it: create, search, rename, export, delete, keyboard focus and small windows.
 import { existsSync, readFileSync } from 'node:fs'
-import { expect, test } from 'acdev/test'
+import { expect } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { createAndOpen, documentId, hitProblems, openList, pause, savedFile } from './helpers.ts'
+import { createAndOpen, documentId, hitProblems, openList, pause, savedFile, zhTest } from './helpers.ts'
 
 // The list's own words are asserted here as the Chinese page says them; the English page has its own
-// file (e2e/list-en.e2e.ts). These tests run where LANG says Chinese, as the Chinese CI job does.
-const zhTest = /^zh/i.test(process.env.LANG || '') ? test : test.skip
+// file (e2e/list-en.e2e.ts). These tests run where the run's language is Chinese, as the Chinese CI
+// job's LANG does; the run's language is the backend's notion (helpers.ts), not just $LANG.
 
 const focusedId = (list: any) => list.evaluate('document.activeElement.id')
 

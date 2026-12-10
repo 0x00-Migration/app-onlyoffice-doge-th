@@ -3,13 +3,34 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, type Acde, type AppWindow } from 'acdev/test'
+import { expect, test, type Acde, type AppWindow } from 'acdev/test'
 
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// The list page follows the system's language (LANG here), as the editors do. The words the tests look
-// for come from these constants: Chinese where the run is Chinese, otherwise the list's English.
-const zhRun = /^zh/i.test(process.env.LANG || '')
+// The list page follows the system's language, as the editors do. The run's language is what the
+// backend reads (shell-routes.ts systemLanguage): the environment's LC_MESSAGES/LANG/LC_ALL, and on a
+// Mac, where the shell may carry none of them that name a language (LANG=C.UTF-8), the user's first
+// language. The words the tests look for come from these constants: Chinese where the run is Chinese,
+// otherwise the list's English.
+function runIsChinese(): boolean {
+  const fromEnvironment = /^([a-z]{2,3})(?:[_-]([A-Za-z]{2,4}))?/.exec(process.env.LC_MESSAGES || process.env.LANG || process.env.LC_ALL || '')
+  if (fromEnvironment) return /^zh/i.test(fromEnvironment[1])
+  if (process.platform === 'darwin') {
+    try {
+      const first = /"([a-z]{2,3})/.exec(execFileSync('defaults', ['read', '-g', 'AppleLanguages'], { encoding: 'utf8' }))
+      if (first) return /^zh/i.test(first[1])
+    } catch {
+      // The system does not say: English.
+    }
+  }
+  return false
+}
+const zhRun = runIsChinese()
+/** `test`, but only where the run is Chinese; the list's Chinese-worded tests skip elsewhere. */
+export const zhTest = zhRun ? test : test.skip
+/** `test`, but only where the run is not Chinese (the list answers in English). */
+export const enTest = zhRun ? test.skip : test
+export const ZH_RUN = zhRun
 export const NEW_DOC = zhRun ? '新文档.docx' : 'New document.docx'
 export const NEW_SHEET = zhRun ? '新表格.xlsx' : 'New spreadsheet.xlsx'
 export const NEW_SLIDES = zhRun ? '新演示文稿.pptx' : 'New presentation.pptx'
