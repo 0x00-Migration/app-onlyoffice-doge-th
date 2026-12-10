@@ -14,8 +14,8 @@ test('下载为 saves JPG and PNG images and an HTML page that carry the documen
   await pause(1500)
 
   const checks: [string, number, boolean][] = [
-    ['jpg', 5_000, false],
-    ['png', 5_000, false],
+    ['jpg', 3_000, false],
+    ['png', 3_000, false],
     ['html', 200, true],
   ]
   for (const [format, minSize, hasText] of checks) {

@@ -249,6 +249,12 @@ function watchPickedDownloadFormat() {
 // A copy of the document in one of the formats the engine cannot reliably make here (documents.js).
 async function saveServiceCopy(format) {
   try {
+    // Upstream's own tile handler closes the file menu before it goes; the taken-over click must too,
+    // or the panel stays over the page and every later menu click lands on it.
+    const app = window.DE || window.PE || window.SSE
+    const left = app && typeof app.getController === 'function' ? app.getController('LeftMenu') : null
+    const fileMenu = left && left.leftMenu && typeof left.leftMenu.getMenu === 'function' ? left.leftMenu.getMenu('file') : null
+    if (fileMenu && typeof fileMenu.hide === 'function') fileMenu.hide()
     say('正在导出…', 'info')
     const bytes = await exportFile(documentId, docPayload.fileType || 'docx', format)
     const saved = await saveToComputer(bytes, withExtension(docPayload.title, format))
