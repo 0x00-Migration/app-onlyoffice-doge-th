@@ -227,6 +227,9 @@ const SERVICE_MADE_FORMATS = ['jpg', 'png', 'html']
 let pickedDownloadFormat = null
 
 function watchPickedDownloadFormat() {
+  // The tiles watched here are the document editor's; the other editors' downloads (the
+  // presentation's JPG/PNG among them) stay with the engine.
+  if (!location.pathname.includes('/documenteditor/')) return
   document.addEventListener(
     'click',
     (event) => {
