@@ -438,6 +438,9 @@ async function openDocument(doc) {
   try {
     await openDocumentWindow(doc)
     say(T.openedInNewWindow(doc.title))
+    // A document that came in through this window (a file from the file manager) was not in the list
+    // yet: what was just opened is not to be missing from it.
+    refresh().catch(() => {})
   } catch (error) {
     location.href = editorUrl(doc.id, doc.kind, { back: true })
   }
