@@ -450,6 +450,44 @@ function watchSlideFraming() {
   })
 }
 
+// The presentation editor's presenter view (the 演讲者视图放映 item of the two slideshow menus) opens
+// a view that stays empty on this runtime: neither its slide canvases nor its controls are ever
+// drawn, and Esc does not leave it, so the only way out is closing the document window. The play
+// buttons of the quick access toolbar and of the status bar keep their menus with the two working
+// items, starting the show from the beginning and from the current slide; the presenter item is
+// taken out of both menus.
+function hidePresenterViewItem(attempt = 0) {
+  const app = window.PE
+  if (!app || typeof app.getController !== 'function') return
+  const toolbar = app.getController('Toolbar')
+  const statusbar = app.getController('Statusbar')
+  const menus = [
+    toolbar && toolbar.toolbar && toolbar.toolbar.btnPreview && toolbar.toolbar.btnPreview.menu,
+    statusbar && statusbar.statusbar && statusbar.statusbar.btnPreview && statusbar.statusbar.btnPreview.menu,
+  ].filter(Boolean)
+  let pending = menus.length < 2
+  for (const menu of menus) {
+    const item = (menu.items || []).find((candidate) => candidate && candidate.value === 2)
+    if (item && typeof item.setVisible === 'function') item.setVisible(false)
+    else pending = true
+  }
+  if (pending && attempt < 40) setTimeout(() => hidePresenterViewItem(attempt + 1), 500)
+}
+
+// The show can also end without the page's fullscreen state being cleared (Esc inside the show).
+// While the window is in its show mode, the editor's own preview container tells whether the show
+// is still on: once it is gone, the window is given its place and size back.
+function watchFullScreenExit() {
+  const tick = () => {
+    if (fullScreen) {
+      const preview = document.getElementById('pe-preview')
+      if (!preview || preview.getBoundingClientRect().width === 0) document.exitFullscreen()
+    }
+    setTimeout(tick, 400)
+  }
+  setTimeout(tick, 1000)
+}
+
 // ONLYOFFICE Docs is used here in a modified version, and its licence asks a modified version to say so
 // where the user can see it, with the licence within reach: the editor's About box says it, and shows
 // the licence's full text (the backend's /license.txt) on request.
@@ -567,6 +605,8 @@ function onMessage(event) {
         fitSlides()
         watchSlides()
         watchSlideFraming()
+        hidePresenterViewItem()
+        watchFullScreenExit()
       }
       break
     case 'asc_onZoomChange':
@@ -753,17 +793,26 @@ function editorOfId(id) {
 
 // The runtime has no Fullscreen API: a window goes full screen as a window state instead. The
 // presentation's slide show asks the page for full screen, so that is answered with the window state.
+// The window's place and size are remembered and put back when the show is over: the runtime does not
+// always return a single window from its full-screen mode on its own.
 let fullScreen = false
+let fullScreenBounds = null
 Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => true })
 Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => (fullScreen ? document.documentElement : null) })
 Element.prototype.requestFullscreen = async function () {
   fullScreen = true
+  try {
+    if (typeof self.getBounds === 'function') fullScreenBounds = self.getBounds()
+  } catch {}
   self.requestState('fullscreen')
   document.dispatchEvent(new Event('fullscreenchange'))
 }
 document.exitFullscreen = async function () {
   fullScreen = false
   self.requestState('normal')
+  const bounds = fullScreenBounds
+  fullScreenBounds = null
+  if (bounds && typeof self.setBounds === 'function') setTimeout(() => self.setBounds(bounds), 200)
   document.dispatchEvent(new Event('fullscreenchange'))
 }
 // The slide show leaves full screen under the old names of that function (Common.Utils.cancelFullscreen
