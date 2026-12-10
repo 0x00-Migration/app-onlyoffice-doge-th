@@ -1,7 +1,7 @@
 // A lost init/openDocument for a long time must not end in a stuck window: the open retry keeps going
 // until the editor is ready, and no reload or navigation is needed to get there.
 import { expect, test } from 'acdev/test'
-import { editorReady, openList } from './helpers.ts'
+import { CREATED, NEW_DOC, OPEN, editorReady, openList } from './helpers.ts'
 
 test('an editor that misses its open message for 25 seconds still opens without a reload', async ({ acde, app }) => {
   const list = await openList(acde, app ?? undefined)
@@ -27,8 +27,8 @@ test('an editor that misses its open message for 25 seconds still opens without 
     document.documentElement.append(script)
   })()`)
   await list.locator('#new-docx').click()
-  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
-  await list.locator('button[aria-label="打开 新文档.docx"]').click()
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_DOC}`)
+  await list.locator(`button[aria-label="${OPEN} ${NEW_DOC}"]`).click()
   // The first retries are all dropped, so the document can only come up after more than two of them.
   await editorReady(list)
   // No reload or navigation happened to get there.
