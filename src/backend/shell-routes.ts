@@ -8,8 +8,10 @@ import * as store from './store.ts'
 import { answerEditorSave, documentIsOpen, keyToOpen, pollEditorSave, releaseDocument, saveReportSequence } from './sessions.ts'
 import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
-import { saveOpenDocument } from './docservice.ts'
+import { convertTextImport, saveOpenDocument, textImportConversionReady } from './docservice.ts'
 import { dropWindowNote, nameWindow, noteWindow, takeWindowNote } from './window-notes.ts'
+import { detectTextEncoding } from './textimport.ts'
+import { langOf, t } from './messages.ts'
 
 const MAX_BODY_BYTES = 200 * 1024 * 1024
 
@@ -62,8 +64,19 @@ function sendJson(res: ServerResponse, body: unknown, status = 200): void {
   res.end(text)
 }
 
-function sendError(res: ServerResponse, status: number, message: string): void {
-  sendJson(res, { error: message }, status)
+// Errors are said in the language the page asked in (its Accept-Language; documents.js sets it), and
+// in the system's language for a request without the header, as before.
+function sendError(req: IncomingMessage, res: ServerResponse, status: number, error: unknown): void {
+  let systemIsChinese = false
+  try {
+    systemIsChinese = /^zh/i.test(systemLanguage())
+  } catch {
+    // The system does not say: English.
+  }
+  const lang = langOf(req.headers['accept-language'], systemIsChinese)
+  const text =
+    error instanceof store.StoreError && error.code ? t(lang, error.code, error.params) : error instanceof Error ? error.message : String(error)
+  sendJson(res, { error: text }, status)
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
@@ -71,7 +84,7 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > MAX_BODY_BYTES) throw new store.StoreError(413, '请求内容太大')
+    if (size > MAX_BODY_BYTES) throw new store.StoreError(413, '请求内容太大', 'body-too-large')
     chunks.push(chunk as Buffer)
   }
   return Buffer.concat(chunks)
@@ -84,7 +97,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     const value = JSON.parse(text)
     return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
   } catch {
-    throw new store.StoreError(400, '请求内容不是合法的 JSON')
+    throw new store.StoreError(400, '请求内容不是合法的 JSON', 'body-not-json')
   }
 }
 
@@ -109,9 +122,38 @@ async function settleOpenDocument(id: string): Promise<void> {
   try {
     await saveOpenDocument(id)
   } catch (error) {
+    // The reason travels as its code when the app itself knows it, so that the language of the answer
+    // follows the language of the page that asked.
     const message = error instanceof Error ? error.message : String(error)
-    throw new store.StoreError(503, `文档还没有保存完成：${message}`)
+    if (error instanceof store.StoreError && error.code) {
+      throw new store.StoreError(503, `文档还没有保存完成：${message}`, 'save-not-settled', {
+        code: error.code,
+        params: error.params ? JSON.stringify(error.params) : '',
+        text: '',
+      })
+    }
+    throw new store.StoreError(503, `文档还没有保存完成：${message}`, 'save-not-settled', { code: '', params: '', text: message })
   }
+}
+
+/**
+ * A plain-text import (txt, csv) becomes a document of its own kind as it is imported: the converter
+ * reads it with the encoding the file was saved in (a Chinese Windows "ANSI" file is GB18030, not
+ * UTF-8), so the editor opens it with the characters right, and without asking about encodings.
+ * Without the document service the file is kept as it is, as imports were before.
+ */
+async function importConverted(name: string, bytes: Uint8Array): Promise<store.DocumentMeta> {
+  let meta = await store.importFile(name, bytes)
+  const ext = meta.ext
+  if ((ext !== 'txt' && ext !== 'csv') || !textImportConversionReady()) return meta
+  try {
+    const { codePage, delimiter } = detectTextEncoding(ext, bytes)
+    const converted = await convertTextImport(meta.id, ext, meta.kind, codePage, delimiter)
+    if (converted && converted.byteLength > 0) meta = await store.replaceOriginal(meta.id, converted)
+  } catch (error) {
+    console.error('[store]', `the import of ${meta.title} stays as it is; the conversion failed:`, error)
+  }
+  return meta
 }
 
 /** Everything under /api: the document store. `req.url` is the path below /api. */
@@ -134,38 +176,39 @@ export function createShell() {
         }
         return sendJson(res, { locale })
       }
-    if (!pathname.startsWith('/documents') && !pathname.startsWith('/window-notes')) return sendError(res, 404, '没有这个接口')
+    if (!pathname.startsWith('/documents') && !pathname.startsWith('/window-notes')) return sendError(req, res, 404, noSuchApiError())
 
     try {
       // What a window was opened for, for when the request that tells it does not arrive (window-notes.ts).
       if (pathname === '/window-notes' && method === 'POST') {
         const body = await readJson(req)
-        if (typeof body.by !== 'number' || typeof body.id !== 'string') throw new store.StoreError(400, '请求里要有打开方的窗口和要打开的文档')
+        if (typeof body.by !== 'number' || typeof body.id !== 'string')
+          throw new store.StoreError(400, '请求里要有打开方的窗口和要打开的文档', 'note-needs-origin-and-document')
         const meta = await store.stat(body.id)
         return sendJson(res, { note: noteWindow(body.by, { id: meta.id, kind: meta.kind, title: meta.title }) }, 201)
       }
       const noted = /^\/window-notes\/(note-\d+)$/.exec(pathname)
       if (noted) {
         if (method === 'DELETE') return sendJson(res, { ok: dropWindowNote(noted[1]) })
-        if (method !== 'PUT') return sendError(res, 405, '不支持的请求方法')
+        if (method !== 'PUT') return sendError(req, res, 405, methodNotAllowedError())
         const body = await readJson(req)
-        if (typeof body.window !== 'number') throw new store.StoreError(400, '请求里要有被打开的窗口')
+        if (typeof body.window !== 'number') throw new store.StoreError(400, '请求里要有被打开的窗口', 'note-needs-window')
         return sendJson(res, { ok: nameWindow(noted[1], body.window) })
       }
       const forWindow = /^\/window-notes\/for\/(\d+)$/.exec(pathname)
       if (forWindow) {
-        if (method !== 'GET') return sendError(res, 405, '不支持的请求方法')
+        if (method !== 'GET') return sendError(req, res, 405, methodNotAllowedError())
         return sendJson(res, { document: takeWindowNote(Number(forWindow[1])) })
       }
 
       if (pathname === '/documents') {
         if (method === 'GET') return sendJson(res, { documents: await store.list() })
         if (method === 'POST') return sendJson(res, { document: await store.create(await readJson(req)) }, 201)
-        return sendError(res, 405, '不支持的请求方法')
+        return sendError(req, res, 405, methodNotAllowedError())
       }
       if (pathname === '/documents/import') {
-        if (method !== 'POST') return sendError(res, 405, '不支持的请求方法')
-        return sendJson(res, { document: await store.importFile(query.get('name'), new Uint8Array(await readBody(req))) }, 201)
+        if (method !== 'POST') return sendError(req, res, 405, methodNotAllowedError())
+        return sendJson(res, { document: await importConverted(query.get('name') || '', new Uint8Array(await readBody(req))) }, 201)
       }
 
       const segments = pathname.slice('/documents/'.length).split('/')
@@ -218,17 +261,17 @@ export function createShell() {
         // request here and answer after their local changes have reached the document service.
         if (method === 'GET') {
           const update = pollEditorSave(id, query.get('holder'))
-          if (!update) throw new store.StoreError(409, '这个编辑器窗口已经关闭')
+          if (!update) throw new store.StoreError(409, '这个编辑器窗口已经关闭', 'editor-window-closed')
           return sendJson(res, update)
         }
         if (method === 'POST') {
           const body = await readJson(req)
           if (!answerEditorSave(id, body.holder, body.request, body.error)) {
-            throw new store.StoreError(409, '这个保存请求已经失效')
+            throw new store.StoreError(409, '这个保存请求已经失效', 'save-request-expired')
           }
           return sendJson(res, { ok: true })
         }
-        return sendError(res, 405, '不支持的请求方法')
+        return sendError(req, res, 405, methodNotAllowedError())
       }
       if (action === 'save-state' && method === 'GET') {
         await store.stat(id)
@@ -238,15 +281,23 @@ export function createShell() {
       if (action === '' && method === 'PUT') return sendJson(res, { document: await store.rename(id, (await readJson(req)).title) })
       if (action === '' && method === 'DELETE') {
         // Deleting an open document would strand its editor: it could keep typing but never save again.
-        if (documentIsOpen(id)) throw new store.StoreError(409, '文档正在编辑或正在保存，请先关闭它的编辑器窗口，再删除')
+        if (documentIsOpen(id)) throw new store.StoreError(409, '文档正在编辑或正在保存，请先关闭它的编辑器窗口，再删除', 'document-open-elsewhere')
         await store.remove(id)
         return sendJson(res, { ok: true })
       }
-      return sendError(res, 404, '没有这个接口')
+      return sendError(req, res, 404, noSuchApiError())
     } catch (error) {
       const status = error instanceof store.StoreError ? error.status : 500
       if (status === 500) console.error('[store]', error)
-      return sendError(res, status, status === 500 ? '服务器内部错误' : (error as Error).message)
+      return sendError(req, res, status, status === 500 ? new store.StoreError(500, '服务器内部错误', 'internal-error') : error)
     }
   }
+}
+
+function noSuchApiError(): store.StoreError {
+  return new store.StoreError(404, '没有这个接口', 'no-such-api')
+}
+
+function methodNotAllowedError(): store.StoreError {
+  return new store.StoreError(405, '不支持的请求方法', 'method-not-allowed')
 }

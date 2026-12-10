@@ -1,19 +1,25 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="color-scheme" content="light dark" />
     <title>ONLYOFFICE Docs</title>
     <link rel="stylesheet" href="./shell.css" />
   </head>
-  <body>
+  <!-- The page's words come from public/shell.js, in the system's language: the markup carries none,
+       so that a window never paints a language the page is not about to keep. `awaiting` on the body
+       keeps the list itself out of view until the window knows it is the list — a window opened for a
+       document says so (#opening) instead of flashing the list. -->
+  <body class="awaiting">
+    <p id="opening" hidden></p>
+
     <header class="toolbar">
       <h1>ONLYOFFICE Docs</h1>
-      <nav aria-label="新建和导入">
-        <button type="button" class="primary" id="new-docx">新建文档</button>
-        <button type="button" id="new-xlsx">新建表格</button>
-        <button type="button" id="new-pptx">新建演示文稿</button>
-        <button type="button" id="import">从本机导入</button>
+      <nav id="new-import">
+        <button type="button" class="primary" id="new-docx"></button>
+        <button type="button" id="new-xlsx"></button>
+        <button type="button" id="new-pptx"></button>
+        <button type="button" id="import"></button>
         <input
           id="import-file"
           type="file"
@@ -22,60 +28,60 @@
           multiple
         />
       </nav>
-      <input id="search" type="search" placeholder="搜索文档" aria-label="搜索文档" />
+      <input id="search" type="search" />
     </header>
 
     <main>
       <div class="status-line">
-        <p id="status" role="status" aria-live="polite">正在加载文档列表…</p>
-        <button type="button" id="retry" hidden>重试</button>
+        <p id="status" role="status" aria-live="polite"></p>
+        <button type="button" id="retry" hidden></button>
       </div>
       <table id="documents">
-        <caption class="visually-hidden">文档列表</caption>
+        <caption class="visually-hidden"></caption>
         <thead>
           <tr>
-            <th scope="col" class="name">名称</th>
-            <th scope="col" class="kind">类型</th>
-            <th scope="col" class="size">大小</th>
-            <th scope="col" class="time">修改时间</th>
-            <th scope="col" class="actions">操作</th>
+            <th scope="col" class="name"></th>
+            <th scope="col" class="kind"></th>
+            <th scope="col" class="size"></th>
+            <th scope="col" class="time"></th>
+            <th scope="col" class="actions"></th>
           </tr>
         </thead>
         <tbody id="document-rows"></tbody>
       </table>
-      <p id="no-results" hidden>没有匹配的文档。换个关键词试试。</p>
-      <p id="empty" hidden>还没有文档。点“新建文档”，或点“从本机导入”打开一个 docx / xlsx / pptx 文件。</p>
+      <p id="no-results" hidden></p>
+      <p id="empty" hidden></p>
     </main>
 
     <footer class="about-licence">
       <p>
-        <strong>ONLYOFFICE Docs 10.0.0</strong>，由 Ascensio System SIA 开发，许可证为 GNU Affero General Public License v3
-        及其附加条款。本应用是为适配 Dopame OS 做了修改的版本（修改于 2026-12-08），不是 ONLYOFFICE 的官方发行版。
-        <button type="button" id="licence" aria-expanded="false" aria-controls="licence-text">许可证全文</button>
+        <strong>ONLYOFFICE Docs 10.0.0</strong>
+        <span id="licence-note"></span>
+        <button type="button" id="licence" aria-expanded="false" aria-controls="licence-text"></button>
       </p>
-      <pre id="licence-text" hidden tabindex="0" aria-label="许可证全文"></pre>
+      <pre id="licence-text" hidden tabindex="0"></pre>
     </footer>
 
     <dialog id="rename-dialog" aria-labelledby="rename-title">
       <form id="rename-form">
-        <h2 id="rename-title">重命名文档</h2>
-        <label for="rename-input">文件名</label>
+        <h2 id="rename-title"></h2>
+        <label id="rename-name-label" for="rename-input"></label>
         <input id="rename-input" required maxlength="200" autocomplete="off" aria-describedby="rename-error" />
         <p id="rename-error" class="dialog-error" role="alert" hidden></p>
         <menu>
-          <li><button type="button" id="rename-cancel">取消</button></li>
-          <li><button type="submit" class="primary" id="rename-save">重命名</button></li>
+          <li><button type="button" id="rename-cancel"></button></li>
+          <li><button type="submit" class="primary" id="rename-save"></button></li>
         </menu>
       </form>
     </dialog>
 
     <dialog id="delete-dialog" aria-labelledby="delete-title">
-      <h2 id="delete-title">删除文档</h2>
+      <h2 id="delete-title"></h2>
       <p id="delete-text"></p>
       <p id="delete-error" class="dialog-error" role="alert" tabindex="-1" hidden></p>
       <menu>
-        <li><button type="button" id="delete-cancel">不删除</button></li>
-        <li><button type="button" class="danger" id="delete-confirm">删除</button></li>
+        <li><button type="button" id="delete-cancel"></button></li>
+        <li><button type="button" class="danger" id="delete-confirm"></button></li>
       </menu>
     </dialog>
 

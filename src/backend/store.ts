@@ -27,6 +27,9 @@ export class StoreError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The message's code in messages.ts, for the language of the page that asked. */
+    public code?: string,
+    public params?: Record<string, string>,
   ) {
     super(message)
   }
@@ -60,13 +63,18 @@ const KIND_BY_EXT: Record<string, Kind> = {
   pptx: 'pptx', pptm: 'pptx', potx: 'pptx', ppt: 'pptx', odp: 'pptx',
 }
 const KIND_LABEL: Record<Kind, string> = { docx: '文档', xlsx: '表格', pptx: '演示文稿' }
-const DEFAULT_TITLE: Record<Kind, string> = { docx: '新文档.docx', xlsx: '新表格.xlsx', pptx: '新演示文稿.pptx' }
+// The default names of a new document, in the language it is created for (its locale names it).
+const DEFAULT_TITLE: Record<Kind, Record<string, string>> = {
+  docx: { zh: '新文档.docx', en: 'New document.docx' },
+  xlsx: { zh: '新表格.xlsx', en: 'New spreadsheet.xlsx' },
+  pptx: { zh: '新演示文稿.pptx', en: 'New presentation.pptx' },
+}
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/
 const MAX_LIST_ENTRIES = 5000
 
 function assertId(id: string): string {
-  if (typeof id !== 'string' || !ID_PATTERN.test(id)) throw new StoreError(400, '文档 id 不合法')
+  if (typeof id !== 'string' || !ID_PATTERN.test(id)) throw new StoreError(400, '文档 id 不合法', 'invalid-id')
   return id
 }
 
@@ -144,7 +152,7 @@ async function readMeta(id: string): Promise<DocumentMeta> {
   try {
     return JSON.parse(await fs.readFile(metaPath(id), 'utf8')) as DocumentMeta
   } catch {
-    throw new StoreError(404, `文档不存在：${id}`)
+    throw new StoreError(404, `文档不存在：${id}`, 'no-such-document', { id })
   }
 }
 
@@ -208,14 +216,16 @@ export async function stat(id: string): Promise<DocumentMeta> {
 /** Create a blank document from ONLYOFFICE's blank template for the locale. */
 export async function create(input: { title?: unknown; kind?: unknown; locale?: unknown }): Promise<DocumentMeta> {
   const kind = input.kind as Kind
-  if (kind !== 'docx' && kind !== 'xlsx' && kind !== 'pptx') throw new StoreError(400, 'kind 必须是 docx、xlsx 或 pptx')
+  if (kind !== 'docx' && kind !== 'xlsx' && kind !== 'pptx') throw new StoreError(400, 'kind 必须是 docx、xlsx 或 pptx', 'bad-kind')
   const id = newId()
-  const title = await claimTitle(sanitizeTitle(input.title, DEFAULT_TITLE[kind]))
+  const wantedLocale = typeof input.locale === 'string' && /^[a-zA-Z-]{2,16}$/.test(input.locale) ? input.locale : 'en-US'
+  // The name of a document that is not given one is the name of the kind in its own language.
+  const defaultTitle = DEFAULT_TITLE[kind][/^zh/i.test(wantedLocale) ? 'zh' : 'en']
+  const title = await claimTitle(sanitizeTitle(input.title, defaultTitle))
   return withDocumentWrite(id, async () => {
     const dir = docDir(id)
     await fs.mkdir(dir, { recursive: true })
 
-    const wantedLocale = typeof input.locale === 'string' && /^[a-zA-Z-]{2,16}$/.test(input.locale) ? input.locale : 'en-US'
     const language = wantedLocale.split('-')[0].toLowerCase()
     // The package has templates for a few languages only ("default" is English): a system that says
     // "zh" or "zh-TW" gets the one template there is in Chinese.
@@ -259,10 +269,16 @@ function emptyOfficeFile(_kind: Kind): Uint8Array {
 
 /** Import a file from the user's computer. `name` decides the editor, `bytes` is the file as it is. */
 export async function importFile(name: unknown, bytes: Uint8Array): Promise<DocumentMeta> {
-  if (typeof name !== 'string' || !name.trim()) throw new StoreError(400, '缺少文件名')
-  if (bytes.byteLength > MAX_IMPORT_BYTES) throw new StoreError(413, '文件超过 200 MB')
+  if (typeof name !== 'string' || !name.trim()) throw new StoreError(400, '缺少文件名', 'name-required')
+  if (bytes.byteLength > MAX_IMPORT_BYTES) throw new StoreError(413, '文件超过 200 MB', 'file-too-large')
   const kind = kindOf(name)
-  if (!kind) throw new StoreError(400, `不支持的文件类型，只能是 docx/doc、xlsx/xls、pptx/ppt、odt/ods/odp、rtf、txt、csv：${name}`)
+  if (!kind)
+    throw new StoreError(
+      400,
+      `不支持的文件类型，只能是 docx/doc、xlsx/xls、pptx/ppt、odt/ods/odp、rtf、txt、csv：${name}`,
+      'unsupported-file-type',
+      { name },
+    )
   const id = newId()
   const title = await claimTitle(sanitizeTitle(name.trim(), `导入的${kindLabel(kind)}.${kind}`))
   return withDocumentWrite(id, async () => {
@@ -289,7 +305,7 @@ export async function readOriginal(id: string): Promise<{ meta: DocumentMeta; by
   try {
     return { meta, bytes: new Uint8Array(await fs.readFile(originalPath(meta))) }
   } catch {
-    throw new StoreError(404, '文档文件不存在')
+    throw new StoreError(404, '文档文件不存在', 'document-file-missing')
   }
 }
 
@@ -322,9 +338,14 @@ export async function rename(id: string, title: unknown): Promise<DocumentMeta> 
   return withDocumentWrite(id, async () => {
     const meta = await stat(id)
     const clean = sanitizeTitle(title, '')
-    if (!clean) throw new StoreError(400, '文件名不能为空、不能超过 200 个字符，也不能包含 \\ / : * ? " < > | 或控制字符')
+    if (!clean)
+      throw new StoreError(
+        400,
+        '文件名不能为空、不能超过 200 个字符，也不能包含 \\ / : * ? " < > | 或控制字符',
+        'invalid-name',
+      )
     if ((await list()).some((doc) => doc.id !== id && doc.title.toLowerCase() === clean.toLowerCase())) {
-      throw new StoreError(409, '已经有同名文档，请换一个名字')
+      throw new StoreError(409, '已经有同名文档，请换一个名字', 'name-taken')
     }
     const next = { ...meta, title: clean }
     await writeMeta(next)

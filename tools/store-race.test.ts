@@ -232,7 +232,8 @@ test('a closing session settles cleanly or reports its failed final save', async
   const failed = sessions.endingDocument(second.id)!
   sessions.sessionEnded(second.id, false)
   await expect(failed).resolves.toBe(false)
-  expect(sessions.sessionFailure(second.id)).toContain('没有成功保存')
+  // The failure is a message code; the words follow the language of the page that is told (messages.ts).
+  expect(sessions.sessionFailure(second.id)).toBe('session-failure')
   await expect(sessions.keyToOpen(second.id)).rejects.toThrow('没有成功保存')
 
   // A late clean final report is the automatic recovery path; it does not leave the document blocked.

@@ -16,7 +16,9 @@ import os from 'node:os'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
-import { INTERNAL_HOST, PAGE_ORIGIN, isInternalUrl, parseInternalUrl } from './urls.ts'
+import { INTERNAL_HOST, PAGE_ORIGIN, internalFileUrl, isInternalUrl, parseInternalUrl } from './urls.ts'
+import { t } from './messages.ts'
+import { StoreError } from './store.ts'
 import * as store from './store.ts'
 import { endingDocument, finishEditorSave, hasSaveReport, noteEditorOpened, noteSavedReport, openSessionKey, requestEditorSave, sessionEnded, sessionFailure } from './sessions.ts'
 
@@ -46,6 +48,28 @@ const URL_PREFIX = '/cache/files/'
 let forceSaveCommand: ((key: string, changeInfo: Loose) => Promise<Loose>) | null = null
 let forceSaveStateCommand: ((key: string) => Promise<Loose>) | null = null
 let notModifiedCode: number | null = null
+
+// A plain-text import (txt, csv) converted to OOXML by the document service while it is imported, so
+// that its editor opens a document of its own kind instead of asking about encodings (the converter
+// knows the code page and the delimiter from the import). Made when the service starts; null without it.
+let textImportConversion:
+  | ((id: string, fileType: string, outputType: string, codePage: number | null, delimiter: number | null) => Promise<Uint8Array>)
+  | null = null
+
+export function textImportConversionReady(): boolean {
+  return textImportConversion !== null
+}
+
+export async function convertTextImport(
+  id: string,
+  fileType: string,
+  outputType: string,
+  codePage: number | null,
+  delimiter: number | null,
+): Promise<Uint8Array | null> {
+  if (!textImportConversion) return null
+  return textImportConversion(id, fileType, outputType, codePage, delimiter)
+}
 
 export async function startDocService(options: DocServiceOptions, mount: (app: Loose) => void): Promise<DocService> {
   const { backendRoot, dataDir } = options
@@ -138,7 +162,61 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
     const coServer: Loose = inService('./DocsCoServer')
     const defines: Loose = inService('../../Common/sources/commondefines')
     const operation: Loose = inService('../../Common/sources/operationContext')
+    const constants: Loose = inService('../../Common/sources/constants')
+    const formatChecker: Loose = inService('../../Common/sources/formatchecker')
+    const storageBase: Loose = inService('../../Common/sources/storage/storage-base')
+    const taskResult: Loose = inService('./taskresult')
+    const co: Loose = inService('co')
     notModifiedCode = defines.c_oAscServerCommandErrors.NotModified
+
+    // A conversion task run the way the conversion endpoint runs one, but in process: the task goes
+    // through the same queue and worker, and the finished file is read from the same storage.
+    textImportConversion = async (id, fileType, outputType, codePage, delimiter) => {
+      const ctx = new operation.Context()
+      const docId = `appimport_${id}`
+      const cmd = new defines.InputCommand()
+      cmd.setCommand('conv')
+      cmd.setDocId(docId)
+      cmd.setUrl(internalFileUrl(id))
+      cmd.setFormat(fileType)
+      cmd.setOutputFormat(formatChecker.getFormatFromString(outputType))
+      cmd.setCodepage(codePage !== null && defines.c_oAscEncodingsMap[codePage] ? defines.c_oAscEncodingsMap[codePage] : defines.c_oAscCodePageUtf8)
+      if (delimiter !== null) cmd.setDelimiter(delimiter)
+      cmd.setEmbeddedFonts(false)
+      const fileTo = `output.${outputType}`
+      await co(function* () {
+        const task = new taskResult.TaskResultData()
+        task.tenant = ctx.tenant
+        task.key = docId
+        task.status = defines.FileStatus.WaitQueue
+        task.statusInfo = Math.floor(Date.now() / 60000)
+        yield taskResult.upsert(ctx, task)
+        const queueData = new defines.TaskQueueData()
+        queueData.setCtx(ctx)
+        queueData.setCmd(cmd)
+        queueData.setToFile(fileTo)
+        queueData.setFromOrigin(true)
+        yield* coServer.addTask(queueData, constants.QUEUE_PRIORITY_LOW)
+      })
+      const deadline = Date.now() + CONVERT_TIMEOUT_MS
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        const rows: Loose[] = await taskResult.select(ctx, docId)
+        const row = rows[0]
+        if (row && row.status === defines.FileStatus.Ok) break
+        if (row && (row.status === defines.FileStatus.Err || row.status === defines.FileStatus.ErrToReload)) {
+          throw new Error(`the converter could not make ${outputType} from ${fileType} (status ${row.status_info})`)
+        }
+        if (Date.now() > deadline) throw new Error('the conversion of the imported file timed out')
+      }
+      const url = await storageBase.getSignedUrl(ctx, PAGE_ORIGIN, `${docId}/${fileTo}`, defines.c_oAscUrlTypes.Temporary)
+      const file = storageFile(cacheDir, signingSecret, url)
+      if (!file) throw new Error('the converted file is not in the document service\'s storage')
+      const bytes = new Uint8Array(await fs.readFile(file))
+      await storageBase.deletePath(ctx, docId).catch(() => {})
+      await taskResult.remove(ctx, docId).catch(() => {})
+      return bytes
+    }
     forceSaveCommand = (key, changeInfo) => {
       const ctx = new operation.Context()
       return coServer.startForceSave(
@@ -392,14 +470,15 @@ export async function reportSave(cacheDir: string, signingSecret: string, id: st
 }
 
 const SAVE_TIMEOUT_MS = 30000
+const CONVERT_TIMEOUT_MS = 60000
 const documentSaveQueues = new Map<string, Promise<void>>()
 
-async function beforeDeadline<T>(work: Promise<T>, deadline: number, message: string): Promise<T> {
+async function beforeDeadline<T>(work: Promise<T>, deadline: number, message: string, code?: string): Promise<T> {
   const remaining = deadline - Date.now()
-  if (remaining <= 0) throw new Error(message)
+  if (remaining <= 0) throw new StoreError(503, message, code)
   let timer: ReturnType<typeof setTimeout> | undefined
   const expired = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), remaining)
+    timer = setTimeout(() => reject(new StoreError(503, message, code)), remaining)
   })
   try {
     return await Promise.race([work, expired])
@@ -411,8 +490,8 @@ async function beforeDeadline<T>(work: Promise<T>, deadline: number, message: st
 async function settleEndingDocument(id: string, deadline: number): Promise<void> {
   const closing = endingDocument(id)
   if (!closing) return
-  const clean = await beforeDeadline(closing, deadline, '等待上一个编辑会话结束超时')
-  if (!clean) throw new Error('上一个编辑会话没有成功保存')
+  const clean = await beforeDeadline(closing, deadline, t('zh', 'previous-session-timeout'), 'previous-session-timeout')
+  if (!clean) throw new StoreError(503, t('zh', 'previous-session-failed'), 'previous-session-failed')
 }
 
 async function saveOpenDocumentNow(id: string): Promise<void> {
@@ -420,7 +499,7 @@ async function saveOpenDocumentNow(id: string): Promise<void> {
 
   while (true) {
     const failure = sessionFailure(id)
-    if (failure) throw new Error(failure)
+    if (failure) throw new StoreError(503, t('zh', failure), failure)
     const request = requestEditorSave(id)
     if (!request) {
       if (!endingDocument(id)) return
@@ -431,9 +510,10 @@ async function saveOpenDocumentNow(id: string): Promise<void> {
 
     const forceSave = forceSaveCommand
     const forceState = forceSaveStateCommand
-    if (!forceSave || !forceState) throw new Error('文档服务还没有启动')
+    if (!forceSave || !forceState) throw new StoreError(503, t('zh', 'service-not-started'), 'service-not-started')
     try {
-      await beforeDeadline(request.done, deadline, '等待编辑器提交修改超时')
+      await beforeDeadline(request.done, deadline, t('zh', 'editor-flush-timeout'), 'editor-flush-timeout')
+      if (request.errorCode) throw new StoreError(503, request.error, request.errorCode)
       if (request.error) throw new Error(request.error)
       const key = openSessionKey(id)
       if (!key) {
@@ -454,26 +534,31 @@ async function saveOpenDocumentNow(id: string): Promise<void> {
           change_date: Date.now(),
         }),
         deadline,
-        '文档服务的保存请求超时',
+        t('zh', 'save-request-timeout'),
+        'save-request-timeout',
       )
       console.log(`[backend] force-save of the open document ${id}: code ${result.code}, in progress ${result.inProgress}`)
-      if (result.code !== 0 && result.code !== notModifiedCode) throw new Error(`文档服务不能保存文档（错误 ${result.code}）`)
+      if (result.code !== 0 && result.code !== notModifiedCode) {
+        throw new StoreError(503, t('zh', 'service-save-failed', { code: String(result.code) }), 'service-save-failed', {
+          code: String(result.code),
+        })
+      }
 
       let generation = typeof result.time === 'number' ? result.time : Number.NaN
       let state: Loose = null
       if (!Number.isFinite(generation) || result.code === notModifiedCode) {
-        state = await beforeDeadline(forceState(key), deadline, '读取文档保存状态超时')
+        state = await beforeDeadline(forceState(key), deadline, t('zh', 'save-state-timeout'), 'save-state-timeout')
         if (!Number.isFinite(generation) && typeof state?.time === 'number') generation = state.time
         console.log(
           `[backend] force-save state of ${id}: started ${state?.started}, ended ${state?.ended}, generation ${state?.time}`,
         )
       }
-      if (!Number.isFinite(generation)) throw new Error('文档服务没有给出这次保存的编号')
+      if (!Number.isFinite(generation)) throw new StoreError(503, t('zh', 'no-save-generation'), 'no-save-generation')
 
       // A coeditor's report or an older auto-save does not satisfy this wait. reportSave records the
       // generation only after its bytes have completely replaced the file in the document store.
       while (!hasSaveReport(id, key, generation)) {
-        if (Date.now() >= deadline) throw new Error('等待这次文档保存完成超时')
+        if (Date.now() >= deadline) throw new StoreError(503, t('zh', 'save-report-timeout'), 'save-report-timeout')
         await new Promise<void>((resolve) => setTimeout(resolve, 250))
       }
       return
