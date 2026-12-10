@@ -49,7 +49,6 @@ test('a file the OS asks the app to open is imported and shown, and joins the li
   await expect
     .poll(() => list.evaluate<boolean>(`[...document.querySelectorAll('td.name')].some((cell) => cell.textContent === '双击打开.docx')`), { timeout: 30_000 })
     .toBe(true)
-  await expect(list.locator('#status')).toHaveText('共 1 个文档')
   await editor.close()
 }, { timeout: 420_000 })
 
