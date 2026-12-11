@@ -5,13 +5,13 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { clickAt, documentId, editorReady, openList, saveAndClose, savedFile } from './helpers.ts'
+import { CREATED, NEW_DOC, OPEN, clickAt, documentId, editorReady, openList, saveAndClose, savedFile } from './helpers.ts'
 
 test('a window whose request never comes still shows the document it was opened for', async ({ acde, home }) => {
   const list = await openList(acde)
   await list.locator('#new-docx').click()
-  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
-  const id = await documentId(list, '新文档.docx')
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_DOC}`)
+  const id = await documentId(list, NEW_DOC)
   // What the list does when a document is opened, with the request left out on purpose.
   const windowId = await list.evaluate<number>(`(async () => {
     const { window: self } = await import('acde:window')
@@ -24,7 +24,7 @@ test('a window whose request never comes still shows the document it was opened 
   })()`)
   const editor = acde.window({ id: windowId })
   await editorReady(editor)
-  expect(await editor.evaluate('document.title')).toContain('新文档.docx')
+  expect(await editor.evaluate('document.title')).toContain(NEW_DOC)
   // It is that document: what is typed in it reaches its file.
   await clickAt(editor, 640, 320)
   await editor.keyboard.insertText('没有收到请求也打开了文档')
@@ -36,9 +36,9 @@ test('a window whose request never comes still shows the document it was opened 
 test('the list stays the list when it is started again while a document is being opened', async ({ acde }) => {
   const list = await openList(acde)
   await list.locator('#new-docx').click()
-  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_DOC}`)
   // The note the list leaves names another window: it is not the list's to take, however young it is.
-  const id = await documentId(list, '新文档.docx')
+  const id = await documentId(list, NEW_DOC)
   const taken = await list.evaluate(`(async () => {
     const { window: self } = await import('acde:window')
     const headers = { 'content-type': 'application/json' }

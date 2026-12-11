@@ -3,20 +3,24 @@
 // Every document is edited in a window of its own, so the list stays at hand and one document can be
 // open in two windows at once. A window of this app starts as this page: a window opened for a request
 // (see documents.js) goes on from here to what was asked for.
+//
+// The page is in the system's language, the same one the editors are (editor-url.js): the markup above
+// carries no words at all, so the first paint is already in the right language — the language is asked
+// for with a short wait, and the runtime's answer stands in for it if it does not come.
 import { window as self } from 'acde:window'
 import { registerActions } from './actions.js'
-import { askForSystemLanguage, editorUrl } from './editor-url.js'
+import { askForSystemLanguage, editorUrl, language } from './editor-url.js'
 import { api, createDocument, documentOf, fileNameOf, importFile, openDocumentWindow, request, saveToComputer } from './documents.js'
 
 // The editors are shown in the system's language (editor-url.js); it is asked for now, so that it is
 // known by the time a document is opened.
-askForSystemLanguage()
-
-const KIND_LABEL = { docx: '文档', xlsx: '表格', pptx: '演示文稿' }
+const askingForLanguage = askForSystemLanguage()
 
 // How long a window waits for the request it may have been opened for, and for the rest of a burst of
 // requests (files opened together from the file manager).
 const REQUEST_WAIT_MS = 300
+// How long the system's language is waited for before the runtime's answer stands in for it.
+const LANGUAGE_WAIT_MS = 500
 // Both clicks of a double click are one request; the second comes within this time of the first.
 const DOUBLE_CLICK_MS = 400
 // How long typing in the search must have paused before its result is read out.
@@ -24,6 +28,154 @@ const SEARCH_NOTE_MS = 300
 // How long after the list went up a window still goes on to the document it was opened for, when the
 // request that says so comes only now.
 const LATE_REQUEST_MS = 5000
+
+// The words of the page. The Chinese one is what the page always said; the English one is what it says
+// anywhere else, as the editors do.
+const WORDS = {
+  zh: {
+    htmlLang: 'zh-CN',
+    navLabel: '新建和导入',
+    newDocx: '新建文档',
+    newXlsx: '新建表格',
+    newPptx: '新建演示文稿',
+    import: '从本机导入',
+    search: '搜索文档',
+    loading: '正在加载文档列表…',
+    retry: '重试',
+    caption: '文档列表',
+    columnName: '名称',
+    columnKind: '类型',
+    columnSize: '大小',
+    columnTime: '修改时间',
+    columnActions: '操作',
+    noResults: '没有匹配的文档。换个关键词试试。',
+    empty: '还没有文档。点“新建文档”，或点“从本机导入”打开一个 docx / xlsx / pptx 文件。',
+    licenceNote:
+      '，由 Ascensio System SIA 开发，许可证为 GNU Affero General Public License v3 及其附加条款。本应用是为适配 Dopame OS 做了修改的版本（修改于 2026-12-08），不是 ONLYOFFICE 的官方发行版。',
+    licence: '许可证全文',
+    licenceFailed: '读取许可证失败',
+    renameTitle: '重命名文档',
+    renameNameLabel: '文件名',
+    renameCancel: '取消',
+    renameSave: '重命名',
+    renameDone: (title) => `文件名已改为 ${title}`,
+    renameFailed: '重命名失败',
+    deleteTitle: '删除文档',
+    deleteQuestion: (title) => `确定删除“${title}”吗？删除后无法恢复。`,
+    deleteCancel: '不删除',
+    deleteConfirm: '删除',
+    deleteDone: (title) => `已删除 ${title}`,
+    deleteFailed: (title) => `删除 ${title} 失败`,
+    open: '打开',
+    rename: '重命名',
+    exportToComputer: '导出到本机',
+    delete: '删除',
+    opening: '正在打开文档…',
+    kind: { docx: '文档', xlsx: '表格', pptx: '演示文稿' },
+    kindCell: (label, ext) => `${label}（${ext}）`,
+    action: { docx: '新建文档', xlsx: '新建表格', pptx: '新建演示文稿' },
+    creating: (label) => `正在新建${label}…`,
+    createFailed: '新建失败',
+    created: (title) => `已新建 ${title}`,
+    importing: (name) => `正在导入 ${name}…`,
+    importFailed: (name) => `导入 ${name} 失败`,
+    imported: (title) => `已导入 ${title}`,
+    importFailedSummary: (imported, failed) => `已导入 ${imported} 个；导入失败：${failed}`,
+    importFailedList: (failures) => `导入失败：${failures}`,
+    openingDocument: (title) => `正在打开 ${title}…`,
+    openedInNewWindow: (title) => `已在新窗口打开 ${title}`,
+    exporting: (title) => `正在导出 ${title}…`,
+    readFailed: (status) => `读取文件失败（HTTP ${status}）`,
+    exported: (name) => `已导出 ${name}`,
+    exportCancelled: '已取消导出',
+    exportFailed: (title) => `导出 ${title} 失败`,
+    count: (n) => `共 ${n} 个文档`,
+    countPattern: /^共 \d+ 个文档$/,
+    filtered: (shown, total) => `筛选出 ${shown} 个，共 ${total} 个文档`,
+    filteredPattern: /^筛选出 \d+ 个，共 \d+ 个文档$/,
+    listFailed: '加载文档列表失败',
+    dateTime: new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }),
+    backendUnreachable: '无法连接到应用的后台',
+    requestFailed: (status) => `请求失败（HTTP ${status}）`,
+  },
+  en: {
+    htmlLang: 'en',
+    navLabel: 'New and import',
+    newDocx: 'New document',
+    newXlsx: 'New spreadsheet',
+    newPptx: 'New presentation',
+    import: 'Import from this computer',
+    search: 'Search documents',
+    loading: 'Loading the document list…',
+    retry: 'Retry',
+    caption: 'Document list',
+    columnName: 'Name',
+    columnKind: 'Type',
+    columnSize: 'Size',
+    columnTime: 'Modified',
+    columnActions: 'Actions',
+    noResults: 'No matching documents. Try another word.',
+    empty: 'No documents yet. Click “New document”, or open a docx / xlsx / pptx file with “Import from this computer”.',
+    licenceNote:
+      ', developed by Ascensio System SIA, licensed under the GNU Affero General Public License v3 with additional terms. This application is a version modified for Dopame OS (modified on 2026-12-08), not an official ONLYOFFICE distribution.',
+    licence: 'Full licence',
+    licenceFailed: 'Could not read the licence',
+    renameTitle: 'Rename document',
+    renameNameLabel: 'File name',
+    renameCancel: 'Cancel',
+    renameSave: 'Rename',
+    renameDone: (title) => `Renamed to ${title}`,
+    renameFailed: 'Rename failed',
+    deleteTitle: 'Delete document',
+    deleteQuestion: (title) => `Delete “${title}”? This cannot be undone.`,
+    deleteCancel: 'Keep',
+    deleteConfirm: 'Delete',
+    deleteDone: (title) => `Deleted ${title}`,
+    deleteFailed: (title) => `Could not delete ${title}`,
+    open: 'Open',
+    rename: 'Rename',
+    exportToComputer: 'Export',
+    delete: 'Delete',
+    opening: 'Opening the document…',
+    kind: { docx: 'Document', xlsx: 'Spreadsheet', pptx: 'Presentation' },
+    kindCell: (label, ext) => `${label} (${ext})`,
+    action: { docx: 'document', xlsx: 'spreadsheet', pptx: 'presentation' },
+    creating: (label) => `Creating a ${label}…`,
+    createFailed: 'Could not create the document',
+    created: (title) => `Created ${title}`,
+    importing: (name) => `Importing ${name}…`,
+    importFailed: (name) => `Could not import ${name}`,
+    imported: (title) => `Imported ${title}`,
+    importFailedSummary: (imported, failed) => `Imported ${imported}; failed: ${failed}`,
+    importFailedList: (failures) => `Import failed: ${failures}`,
+    openingDocument: (title) => `Opening ${title}…`,
+    openedInNewWindow: (title) => `Opened ${title} in a new window`,
+    exporting: (title) => `Exporting ${title}…`,
+    readFailed: (status) => `Could not read the file (HTTP ${status})`,
+    exported: (name) => `Exported ${name}`,
+    exportCancelled: 'Export cancelled',
+    exportFailed: (title) => `Could not export ${title}`,
+    count: (n) => (n === 1 ? '1 document' : `${n} documents`),
+    countPattern: /^(?:1 document|\d+ documents)$/,
+    filtered: (shown, total) => `${shown} of ${total} documents shown`,
+    filteredPattern: /^\d+ of \d+ documents shown$/,
+    listFailed: 'Could not load the document list',
+    dateTime: new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }),
+    backendUnreachable: 'Could not reach the app’s backend',
+    requestFailed: (status) => `The request failed (HTTP ${status})`,
+  },
+}
+
+let T = null // the words, of the language the page is in; nothing is painted before they are known
+
+// An error of the backend (documents.js) may name a message instead of carrying its words: the page
+// says it in its own language. Anything else is said the way it reached the page.
+function wordsOfError(error) {
+  if (!T) return error instanceof Error ? error.message : String(error)
+  if (error && error.code === 'backend-unreachable') return T.backendUnreachable
+  if (error && error.code === 'request-failed') return T.requestFailed(error.params ? error.params.status : '?')
+  return error instanceof Error ? error.message : String(error)
+}
 
 const status = document.querySelector('#status')
 const retry = document.querySelector('#retry')
@@ -39,6 +191,7 @@ const renameError = document.querySelector('#rename-error')
 const deleteDialog = document.querySelector('#delete-dialog')
 const deleteText = document.querySelector('#delete-text')
 const deleteError = document.querySelector('#delete-error')
+const openingNote = document.querySelector('#opening')
 
 let documents = []
 let renaming = null
@@ -54,16 +207,65 @@ let searchNote = null
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// The page's words and its dates, before anything of it is painted: the markup carries no words, so
+// the first paint is already in the language the page settles on.
+let pageReady
+const ready = new Promise((resolve) => {
+  pageReady = resolve
+})
+
+// The language the editors are in (editor-url.js): the system's, else the runtime's, else English.
+// Chinese is the one language the page keeps apart; anything else it shows in English.
+function wordsFor(locale) {
+  return /^zh/i.test(locale) ? WORDS.zh : WORDS.en
+}
+
+function applyWords(words) {
+  T = words
+  document.documentElement.lang = words.htmlLang
+  document.querySelector('#new-import').setAttribute('aria-label', words.navLabel)
+  document.querySelector('#new-docx').textContent = words.newDocx
+  document.querySelector('#new-xlsx').textContent = words.newXlsx
+  document.querySelector('#new-pptx').textContent = words.newPptx
+  document.querySelector('#import').textContent = words.import
+  search.placeholder = words.search
+  search.setAttribute('aria-label', words.search)
+  status.textContent = ''
+  retry.textContent = words.retry
+  document.querySelector('#documents caption').textContent = words.caption
+  document.querySelector('#documents th.name').textContent = words.columnName
+  document.querySelector('#documents th.kind').textContent = words.columnKind
+  document.querySelector('#documents th.size').textContent = words.columnSize
+  document.querySelector('#documents th.time').textContent = words.columnTime
+  document.querySelector('#documents th.actions').textContent = words.columnActions
+  noResults.textContent = words.noResults
+  empty.textContent = words.empty
+  document.querySelector('#licence-note').textContent = words.licenceNote
+  const licenceButton = document.querySelector('#licence')
+  licenceButton.textContent = words.licence
+  document.querySelector('#licence-text').setAttribute('aria-label', words.licence)
+  document.querySelector('#rename-title').textContent = words.renameTitle
+  document.querySelector('#rename-name-label').textContent = words.renameNameLabel
+  document.querySelector('#rename-cancel').textContent = words.renameCancel
+  document.querySelector('#rename-save').textContent = words.renameSave
+  document.querySelector('#delete-title').textContent = words.deleteTitle
+  document.querySelector('#delete-cancel').textContent = words.deleteCancel
+  document.querySelector('#delete-confirm').textContent = words.deleteConfirm
+  openingNote.textContent = words.opening
+}
+
 // State changes are written out as text, so that they can be read by anyone who cannot see the screen.
 // What went wrong is marked as such, and stays so until something else happens. Anything that is said
 // here is newer than a count of search results that has not been read out yet (see the search box).
 function say(text) {
+  if (!T) return
   clearTimeout(searchNote)
   status.textContent = text
   status.dataset.kind = 'info'
 }
 
 function complain(text) {
+  if (!T) return
   clearTimeout(searchNote)
   status.textContent = text
   status.dataset.kind = 'error'
@@ -87,11 +289,8 @@ function formatSize(bytes) {
   return `${(bytes / 1048576).toFixed(1)} MB`
 }
 
-// This page is in Chinese, and so are its dates, whatever language the runtime reports for the system.
-const dayTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-
 function formatTime(ms) {
-  return dayTime.format(new Date(ms))
+  return T.dateTime.format(new Date(ms))
 }
 
 function matches(doc) {
@@ -128,7 +327,7 @@ function render() {
 
     const kind = document.createElement('td')
     kind.className = 'kind'
-    kind.textContent = `${KIND_LABEL[doc.kind] || doc.kind}（${doc.ext}）`
+    kind.textContent = T.kindCell(T.kind[doc.kind] || doc.kind, doc.ext)
 
     const size = document.createElement('td')
     size.className = 'size'
@@ -145,10 +344,10 @@ function render() {
     const buttons = document.createElement('div')
     buttons.className = 'row-actions'
     buttons.append(
-      actionButton('打开', doc.title, () => openDocument(doc)),
-      actionButton('重命名', doc.title, () => startRename(doc)),
-      actionButton('导出到本机', doc.title, () => exportDocument(doc)),
-      actionButton('删除', doc.title, () => startDelete(doc)),
+      actionButton(T.open, doc.title, () => openDocument(doc)),
+      actionButton(T.rename, doc.title, () => startRename(doc)),
+      actionButton(T.exportToComputer, doc.title, () => exportDocument(doc)),
+      actionButton(T.delete, doc.title, () => startDelete(doc)),
     )
     actions.append(buttons)
 
@@ -165,9 +364,9 @@ async function refresh() {
   render()
   // A count must not go stale when a document is made behind the list's back (an action of the assistant,
   // a file brought in from elsewhere). Only a count is replaced; what an operation said stays.
-  if (/^共 \d+ 个文档$/.test(status.textContent)) say(`共 ${documents.length} 个文档`)
-  else if (/^筛选出 \d+ 个，共 \d+ 个文档$/.test(status.textContent)) {
-    say(`筛选出 ${documents.filter(matches).length} 个，共 ${documents.length} 个文档`)
+  if (T.countPattern.test(status.textContent)) say(T.count(documents.length))
+  else if (T.filteredPattern.test(status.textContent)) {
+    say(T.filtered(documents.filter(matches).length, documents.length))
   }
 }
 
@@ -176,15 +375,18 @@ let listWentUpAt = 0
 
 // The list is asked for again by the button this shows when asking failed.
 async function showList() {
+  await ready
   showingList = true
   if (!listWentUpAt) listWentUpAt = Date.now()
   retry.hidden = true
-  say('正在加载文档列表…')
+  document.body.classList.remove('awaiting')
+  openingNote.hidden = true
+  say(T.loading)
   try {
     await refresh()
-    say(`共 ${documents.length} 个文档`)
+    say(T.count(documents.length))
   } catch (error) {
-    complain(`加载文档列表失败：${error.message}`)
+    complain(`${T.listFailed}：${wordsOfError(error)}`)
     retry.hidden = false
   }
 }
@@ -196,63 +398,66 @@ async function newDocument(kind) {
   const last = madeAt.get(kind)
   if (last !== undefined && Date.now() - last < DOUBLE_CLICK_MS) return null
   madeAt.set(kind, Infinity)
-  say(`正在新建${KIND_LABEL[kind]}…`)
+  say(T.creating(T.action[kind]))
   let document
   try {
     ;({ document } = await createDocument(kind))
   } catch (error) {
     madeAt.set(kind, 0)
-    complain(`新建失败：${error.message}`)
+    complain(`${T.createFailed}：${wordsOfError(error)}`)
     return null
   }
   // The document exists even if only the list refresh failed; never report that as a failed creation.
   keepInList(document.title)
   await refresh().catch(() => {})
-  say(`已新建 ${document.title}`)
+  say(T.created(document.title))
   madeAt.set(kind, Date.now())
   return document
 }
 
 // A file from the "从本机导入" button.
 async function importChosen(file) {
-  say(`正在导入 ${file.name}…`)
+  say(T.importing(file.name))
   let doc
   try {
     doc = await importFile(file)
   } catch (error) {
-    complain(`导入 ${file.name} 失败：${error.message}`)
+    complain(`${T.importFailed(file.name)}：${wordsOfError(error)}`)
     return null
   }
   keepInList(doc.title)
   await refresh().catch(() => {})
-  say(`已导入 ${doc.title}`)
+  say(T.imported(doc.title))
   return doc
 }
 
 // The document in a window of its own. Where this app has one window only — it is run on its own,
 // without a desktop — the document takes the place of the list, and the editor's Back button leads here.
 async function openDocument(doc) {
-  say(`正在打开 ${doc.title}…`)
+  say(T.openingDocument(doc.title))
   try {
     await openDocumentWindow(doc)
-    say(`已在新窗口打开 ${doc.title}`)
+    say(T.openedInNewWindow(doc.title))
+    // A document that came in through this window (a file from the file manager) was not in the list
+    // yet: what was just opened is not to be missing from it.
+    refresh().catch(() => {})
   } catch (error) {
     location.href = editorUrl(doc.id, doc.kind, { back: true })
   }
 }
 
 async function exportDocument(doc) {
-  say(`正在导出 ${doc.title}…`)
+  say(T.exporting(doc.title))
   try {
     const response = await request(`/api/documents/${encodeURIComponent(doc.id)}/file`)
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
-      throw new Error(body.error || `读取文件失败（HTTP ${response.status}）`)
+      throw new Error(body.error || T.readFailed(response.status))
     }
     const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), fileNameOf(doc))
-    say(saved ? `已导出 ${saved}` : '已取消导出')
+    say(saved ? T.exported(saved) : T.exportCancelled)
   } catch (error) {
-    complain(`导出 ${doc.title} 失败：${error.message}`)
+    complain(`${T.exportFailed(doc.title)}：${wordsOfError(error)}`)
   }
 }
 
@@ -366,13 +571,13 @@ renameForm.addEventListener('submit', async (event) => {
     renameDialog.close()
     keepInList(document.title)
     await refresh().catch(() => {})
-    say(`文件名已改为 ${document.title}`)
-    focusRow(doc.id, '重命名')
+    say(T.renameDone(document.title))
+    focusRow(doc.id, T.rename)
   } catch (error) {
     // Said in the dialog, which stays open for another try. A name typed meanwhile is not the one refused.
     if (serial === renameSerial && renameInput.value === title) {
       renameInput.setAttribute('aria-invalid', 'true')
-      showError(renameError, `重命名失败：${error.message}`)
+      showError(renameError, `${T.renameFailed}：${wordsOfError(error)}`)
       if (document.activeElement !== renameInput) renameInput.focus()
     }
   } finally {
@@ -391,7 +596,7 @@ function startDelete(doc) {
   deleteBusy = false
   document.querySelector('#delete-confirm').disabled = false
   deleteRowIndex = Math.max(0, [...rows.querySelectorAll('tr[data-id]')].findIndex((row) => row.dataset.id === doc.id))
-  deleteText.textContent = `确定删除“${doc.title}”吗？删除后无法恢复。`
+  deleteText.textContent = T.deleteQuestion(doc.title)
   hideError(deleteError)
   deleteDialog.showModal()
 }
@@ -424,11 +629,11 @@ document.querySelector('#delete-confirm').addEventListener('click', async () => 
     deleting = null
     deleteDialog.close()
     await refresh().catch(() => {})
-    say(`已删除 ${doc.title}`)
-    focusRow(null, '打开', deleteRowIndex)
+    say(T.deleteDone(doc.title))
+    focusRow(null, T.open, deleteRowIndex)
   } catch (error) {
     if (serial === deleteSerial) {
-      showError(deleteError, `删除 ${doc.title} 失败：${error.message}`)
+      showError(deleteError, `${T.deleteFailed(doc.title)}：${wordsOfError(error)}`)
       // The message is what is to be read and acted on now; Tab goes on to "不删除".
       deleteError.focus()
     }
@@ -458,15 +663,16 @@ importInput.addEventListener('change', async () => {
       failed.push(file.name)
     }
   }
-  if (failed.length > 0) complain(`已导入 ${imported} 个；导入失败：${failed.join('、')}`)
+  if (failed.length > 0) complain(T.importFailedSummary(imported, failed.join('、')))
   importInput.value = ''
 })
 // The search filters as the user types; how many documents it leaves is read out once typing pauses, not
 // after every letter.
 search.addEventListener('input', () => {
+  if (!T) return
   render()
   clearTimeout(searchNote)
-  searchNote = setTimeout(() => say(`筛选出 ${documents.filter(matches).length} 个，共 ${documents.length} 个文档`), SEARCH_NOTE_MS)
+  searchNote = setTimeout(() => say(T.filtered(documents.filter(matches).length, documents.length)), SEARCH_NOTE_MS)
 })
 
 // The licence of ONLYOFFICE Docs, of which this app is a modified version: its full text on request.
@@ -489,7 +695,7 @@ licenceButton.addEventListener('click', async () => {
     licenceButton.setAttribute('aria-expanded', 'true')
     licenceText.focus()
   } catch (error) {
-    complain(`读取许可证失败：${error.message}`)
+    complain(`${T.licenceFailed}：${wordsOfError(error)}`)
   } finally {
     licenceButton.disabled = false
   }
@@ -543,7 +749,7 @@ async function handleRequests() {
             const doc = await documentOf(request)
             if (doc) docs.push(doc)
           } catch (error) {
-            failures.push(error.message)
+            failures.push(wordsOfError(error))
           }
         }
         if (requests.length > 0) continue
@@ -552,7 +758,7 @@ async function handleRequests() {
         await pause(REQUEST_WAIT_MS)
         if (requests.length === 0) break
       }
-      if (failures.length > 0) complain(`导入失败：${failures.join('；')}`)
+      if (failures.length > 0) complain(T.importFailedList(failures.join('；')))
       // A window opened for one document shows it here: when nothing else is up in it, and also when
       // its request came late and the list went up first because of that. For this long; after it the
       // list is one the user may be using.
@@ -561,7 +767,7 @@ async function handleRequests() {
         return
       }
       if (!showingList) await becomeList()
-      if (failures.length > 0) complain(`导入失败：${failures.join('；')}`)
+      if (failures.length > 0) complain(T.importFailedList(failures.join('；')))
       for (const doc of docs) await openDocument(doc)
     }
   } finally {
@@ -570,9 +776,18 @@ async function handleRequests() {
 }
 
 async function main() {
-  // A window opened for a request gets it as soon as the handler above is registered; the list is not
-  // loaded in such a window.
-  if (await Promise.race([requested.then(() => true), pause(REQUEST_WAIT_MS)])) return
+  // The language is asked for while the window waits to learn whether it was opened for a request, so
+  // that neither waits for the other; a document window needs no words at all to go on to its editor.
+  const handled = await Promise.race([requested.then(() => true), pause(REQUEST_WAIT_MS)])
+  const locale = await Promise.race([askingForLanguage.catch(() => null), pause(LANGUAGE_WAIT_MS)])
+  applyWords(wordsFor(locale || language() || 'en'))
+  pageReady()
+  if (handled) {
+    // This window was opened for something: until it is told what, it says so, rather than flashing
+    // the document list. (The list itself stays hidden while the body is "awaiting".)
+    openingNote.hidden = false
+    return
+  }
   await becomeList()
 }
 

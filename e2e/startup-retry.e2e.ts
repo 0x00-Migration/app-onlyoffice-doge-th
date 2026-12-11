@@ -1,6 +1,6 @@
 // A lost initial postMessage must not leave the editor at Loading forever.
 import { expect, test } from 'acdev/test'
-import { editorReady, openList } from './helpers.ts'
+import { CREATED, NEW_DOC, OPEN, editorReady, openList } from './helpers.ts'
 
 test('a lost initial openDocument message is retried before the user can edit', async ({ acde, app }) => {
   const list = await openList(acde, app ?? undefined)
@@ -27,8 +27,8 @@ test('a lost initial openDocument message is retried before the user can edit', 
     document.documentElement.append(script)
   })()`)
   await list.locator('#new-docx').click()
-  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
-  await list.locator('button[aria-label="打开 新文档.docx"]').click()
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_DOC}`)
+  await list.locator(`button[aria-label="${OPEN} ${NEW_DOC}"]`).click()
   await editorReady(list)
   expect(await list.evaluate("sessionStorage.getItem('droppedOpenDocument') === 'true'")).toBe(true)
 }, { timeout: 180_000 })

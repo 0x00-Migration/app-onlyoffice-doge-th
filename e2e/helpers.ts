@@ -3,24 +3,66 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, type Acde, type AppWindow } from 'acdev/test'
+import { expect, test, type Acde, type AppWindow } from 'acdev/test'
 
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// The list page follows the system's language, as the editors do. The run's language is what the
+// backend reads (shell-routes.ts systemLanguage): the environment's LC_MESSAGES/LANG/LC_ALL, and on a
+// Mac, where the shell may carry none of them that name a language (LANG=C.UTF-8), the user's first
+// language. The words the tests look for come from these constants: Chinese where the run is Chinese,
+// otherwise the list's English.
+function runIsChinese(): boolean {
+  const fromEnvironment = /^([a-z]{2,3})(?:[_-]([A-Za-z]{2,4}))?/.exec(process.env.LC_MESSAGES || process.env.LANG || process.env.LC_ALL || '')
+  if (fromEnvironment) return /^zh/i.test(fromEnvironment[1])
+  if (process.platform === 'darwin') {
+    try {
+      const first = /"([a-z]{2,3})/.exec(execFileSync('defaults', ['read', '-g', 'AppleLanguages'], { encoding: 'utf8' }))
+      if (first) return /^zh/i.test(first[1])
+    } catch {
+      // The system does not say: English.
+    }
+  }
+  return false
+}
+const zhRun = runIsChinese()
+/** `test`, but only where the run is Chinese; the list's Chinese-worded tests skip elsewhere. */
+export const zhTest = zhRun ? test : test.skip
+/** `test`, but only where the run is not Chinese (the list answers in English). */
+export const enTest = zhRun ? test.skip : test
+export const ZH_RUN = zhRun
+export const NEW_DOC = zhRun ? '新文档.docx' : 'New document.docx'
+export const NEW_SHEET = zhRun ? '新表格.xlsx' : 'New spreadsheet.xlsx'
+export const NEW_SLIDES = zhRun ? '新演示文稿.pptx' : 'New presentation.pptx'
+export const CREATED = zhRun ? '已新建' : 'Created'
+export const LIST_FAILED = zhRun ? '加载文档列表失败' : 'Could not load the document list'
+export const RETRY = zhRun ? '重试' : 'Retry'
+export const TOTAL_COUNT = zhRun ? /^共 \d+ 个文档/ : /^(?:1 document|\d+ documents)$/
+export const OPEN = zhRun ? '打开' : 'Open'
+export const RENAME = zhRun ? '重命名' : 'Rename'
+export const EXPORT_TO = zhRun ? '导出到本机' : 'Export'
+export const DELETE = zhRun ? '删除' : 'Delete'
+
+// A default title written into a test in the days when the list was Chinese-only maps to the name the
+// backend gives the new document in the run's language; any other title is the name, in either language.
+const DEFAULT_TITLES: Record<string, string> = { '新文档.docx': NEW_DOC, '新表格.xlsx': NEW_SHEET, '新演示文稿.pptx': NEW_SLIDES }
+
 export async function openList(acde: Acde, existing?: AppWindow): Promise<AppWindow> {
   // The editor's language is the system's, which the backend reads from the environment: a run with
-  // LANG=en_US.UTF-8 gets the English editors (README, "Checking the core features").
+  // LANG=en_US.UTF-8 gets the English editors (README, "Checking the core features"). The list page
+  // follows the same language, so its settled count is worded either way.
   const list = existing || (await acde.open('onlyoffice', { timeout: 90_000 }))
   await expect(list.locator('#status')).toBeVisible({ timeout: 60_000 })
-  await expect.poll(() => list.locator('#status').textContent(), { timeout: 30_000 }).toMatch(/^共 \d+ 个文档/)
+  await expect.poll(() => list.locator('#status').textContent(), { timeout: 30_000 }).toMatch(/^(共 \d+ 个文档|1 document|\d+ documents)$/)
   return list
 }
 
 export async function createAndOpen(acde: Acde, list: AppWindow, button: string, title: string): Promise<AppWindow> {
+  const wanted = DEFAULT_TITLES[title] ?? title
   const before = new Set((await acde.windows()).map((window) => window.id))
   await list.locator(button).click()
-  await expect(list.locator('#status')).toHaveText(`已新建 ${title}`)
-  await list.locator(`#document-rows button[aria-label="打开 ${title}"]`).click()
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${wanted}`)
+  await list.locator(`#document-rows button[aria-label="${OPEN} ${wanted}"]`).click()
   for (let i = 0; i < 100; i++) {
     const added = (await acde.windows()).find((window) => !before.has(window.id))
     if (added) {
@@ -212,9 +254,10 @@ export async function hitProblems(window: AppWindow, rootExpression = 'null', ig
 /** Assert that a file has been written by the app's document service, not just that the editor says so. */
 /** The id of the row whose title is exactly `title`. */
 export async function documentId(list: AppWindow, title: string): Promise<string> {
+  const wanted = DEFAULT_TITLES[title] ?? title
   return list.evaluate<string>(`(() => {
-    const row = [...document.querySelectorAll('#document-rows tr[data-id]')].find((row) => row.querySelector('td.name')?.textContent === ${JSON.stringify(title)})
-    if (!row) throw new Error('no document named ' + ${JSON.stringify(title)})
+    const row = [...document.querySelectorAll('#document-rows tr[data-id]')].find((row) => row.querySelector('td.name')?.textContent === ${JSON.stringify(wanted)})
+    if (!row) throw new Error('no document named ' + ${JSON.stringify(wanted)})
     return row.dataset.id
   })()`)
 }
@@ -227,7 +270,7 @@ export function savedFile(home: string, id: string, ext: string): string {
 /** Open a row that already exists, returning the new editor window. */
 export async function openExisting(acde: Acde, list: AppWindow, title: string): Promise<AppWindow> {
   const before = new Set((await acde.windows()).map((window) => window.id))
-  await clickElement(list, `[...document.querySelectorAll('#document-rows tr[data-id]')].find((row) => row.querySelector('td.name')?.textContent === ${JSON.stringify(title)}).querySelector('button[aria-label^="打开 "]')`)
+  await clickElement(list, `[...document.querySelectorAll('#document-rows tr[data-id]')].find((row) => row.querySelector('td.name')?.textContent === ${JSON.stringify(DEFAULT_TITLES[title] ?? title)}).querySelector('button[aria-label^="${OPEN} "]')`)
   for (let i = 0; i < 100; i++) {
     const added = (await acde.windows()).find((window) => !before.has(window.id))
     if (added) {

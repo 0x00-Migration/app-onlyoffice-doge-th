@@ -7,7 +7,7 @@
 // when the app has one window only.
 import { open } from 'acde:open'
 import { window as self } from 'acde:window'
-import { askForSystemLanguage } from './editor-url.js'
+import { askForSystemLanguage, language } from './editor-url.js'
 
 const KINDS = ['docx', 'xlsx', 'pptx']
 
@@ -15,9 +15,12 @@ const KINDS = ['docx', 'xlsx', 'pptx']
  * words of a connection error. */
 export async function request(path, options) {
   try {
-    return await fetch(path, options)
+    // The backend answers in the language of the page that asks (editor-url.js: the system's).
+    return await fetch(path, { ...options, headers: { 'accept-language': language(), ...(options && options.headers) } })
   } catch {
-    throw new Error('无法连接到应用的后台')
+    const error = new Error('无法连接到应用的后台')
+    error.code = 'backend-unreachable'
+    throw error
   }
 }
 
@@ -25,7 +28,13 @@ export async function request(path, options) {
 export async function api(path, options) {
   const response = await request(path, options)
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.error || `请求失败（HTTP ${response.status}）`)
+  if (!response.ok) {
+    if (body.error) throw new Error(body.error)
+    const error = new Error(`请求失败（HTTP ${response.status}）`)
+    error.code = 'request-failed'
+    error.params = { status: String(response.status) }
+    throw error
+  }
   return body
 }
 

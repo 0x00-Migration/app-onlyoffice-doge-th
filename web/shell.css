@@ -27,6 +27,20 @@
   box-sizing: border-box;
 }
 
+/* While a window does not know yet whether it is the list, its list stays out of view: a window opened
+ * for a document says what is happening instead of flashing the list for a moment. */
+body.awaiting > header,
+body.awaiting > main,
+body.awaiting > footer {
+  display: none;
+}
+
+#opening {
+  margin: 40vh 24px 0;
+  text-align: center;
+  color: var(--muted);
+}
+
 body {
   margin: 0;
   min-height: 100vh;

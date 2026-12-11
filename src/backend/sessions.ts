@@ -11,6 +11,7 @@
 // document service would tell it the file was changed under it and not open it — so it waits for the
 // end of that session and gets a fresh key.
 import { randomUUID } from 'node:crypto'
+import { t, type Lang } from './messages.ts'
 import { StoreError, fileKey } from './store.ts'
 
 const sessionKeys = new Map<string, string>()
@@ -25,12 +26,12 @@ const ending = new Map<string, { promise: Promise<boolean>; done: (clean: boolea
 const openedSessions = new Set<string>()
 // A failed final settlement outlives the ending entry. Otherwise the next export or reopen would see
 // "no open session" and silently use the previous original. Only a later clean report clears this.
+// A failure is a message code (messages.ts): the text follows the language of the page that is told.
 const sessionFailures = new Map<string, string>()
-const SESSION_FAILURE_MESSAGE = '上一次编辑会话没有成功保存；为避免使用旧文件，这份文档暂时不能打开或导出'
 
 function recordSessionSettlement(id: string, clean: boolean): void {
   if (clean) sessionFailures.delete(id)
-  else sessionFailures.set(id, SESSION_FAILURE_MESSAGE)
+  else sessionFailures.set(id, 'session-failure')
 }
 
 interface SavedReport {
@@ -51,6 +52,8 @@ interface EditorSaveRequest {
   readonly answered: Set<string>
   readonly finish: () => void
   error: string | null
+  /** When the app itself knows why (a message code), the text follows the language of the asker. */
+  errorCode: string | null
 }
 const editorSaves = new Map<string, EditorSaveRequest>()
 let nextEditorSave = 1
@@ -67,7 +70,7 @@ const ENDING_WAIT_MS = 20000
 export async function keyToOpen(id: string): Promise<{ key: string; holder: string }> {
   await ending.get(id)?.promise
   const failure = sessionFailure(id)
-  if (failure) throw new StoreError(503, failure)
+  if (failure) throw new StoreError(503, t('zh', failure), failure)
   const holder = randomUUID()
   let windows = holders.get(id)
   if (!windows) holders.set(id, (windows = new Set()))
@@ -86,7 +89,10 @@ export function releaseDocument(id: string, holder: unknown, settled = false): v
   const requested = editorSaves.get(id)
   if (requested?.waiting.delete(holder)) {
     requested.answered.add(holder)
-    if (!settled) requested.error ||= '一个编辑器窗口在确认保存前关闭了'
+    if (!settled) {
+      requested.error ||= t('zh', 'window-closed-before-confirm')
+      requested.errorCode ||= 'window-closed-before-confirm'
+    }
     settleEditorSave(requested)
   }
   if (windows.size > 0 || ending.has(id)) return
@@ -170,6 +176,7 @@ export function requestEditorSave(id: string): EditorSaveRequest | null {
     answered: new Set(),
     finish,
     error: null,
+    errorCode: null,
     done,
   }
   editorSaves.set(id, request)
@@ -209,11 +216,15 @@ export function sessionEnded(id: string, clean: boolean): void {
   openedSessions.delete(id)
   const requested = editorSaves.get(id)
   if (requested) {
-    if (!clean) requested.error ||= '编辑会话的最后保存失败了'
+    if (!clean) {
+      requested.error ||= t('zh', 'session-final-save-failed')
+      requested.errorCode ||= 'session-final-save-failed'
+    }
     if (requested.waiting.size > 0) {
       for (const holder of requested.waiting) requested.answered.add(holder)
       requested.waiting.clear()
-      requested.error ||= '编辑会话在确认保存前结束了'
+      requested.error ||= t('zh', 'session-ended-before-confirm')
+      requested.errorCode ||= 'session-ended-before-confirm'
       settleEditorSave(requested)
     }
   }

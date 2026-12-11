@@ -1,12 +1,16 @@
 // The document list as a user meets it: create, search, rename, export, delete, keyboard focus and small windows.
 import { existsSync, readFileSync } from 'node:fs'
-import { expect, test } from 'acdev/test'
+import { expect } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { createAndOpen, documentId, hitProblems, openList, pause, savedFile } from './helpers.ts'
+import { createAndOpen, documentId, hitProblems, openList, pause, savedFile, zhTest } from './helpers.ts'
+
+// The list's own words are asserted here as the Chinese page says them; the English page has its own
+// file (e2e/list-en.e2e.ts). These tests run where the run's language is Chinese, as the Chinese CI
+// job's LANG does; the run's language is the backend's notion (helpers.ts), not just $LANG.
 
 const focusedId = (list: any) => list.evaluate('document.activeElement.id')
 
-test('a new document starts from the template of the system\'s language', async ({ acde, home }) => {
+zhTest('a new document starts from the template of the system\'s language', async ({ acde, home }) => {
   const list = await openList(acde)
   // What the backend knows of the system's language; the runtime tells its pages "en" whatever it is.
   const locale = await list.evaluate<string>("fetch('/api/locale').then((response) => response.json()).then((body) => body.locale)")
@@ -18,7 +22,7 @@ test('a new document starts from the template of the system\'s language', async 
   expect(styles).toContain(`<w:lang w:val="${/^zh\b/i.test(locale) ? 'zh-CN' : 'en-US'}"`)
 }, { timeout: 240_000 })
 
-test('the list handles search, rename, export, delete, focus and long names', async ({ acde, home }) => {
+zhTest('the list handles search, rename, export, delete, focus and long names', async ({ acde, home }) => {
   const list = await openList(acde)
   await list.locator('#new-docx').click()
   await list.locator('#new-xlsx').click()
@@ -103,7 +107,7 @@ test('the list handles search, rename, export, delete, focus and long names', as
   // The narrow-window case is in responsive.e2e.ts: a standalone session can resize its only window.
 }, { timeout: 240_000 })
 
-test('a document that is open cannot be deleted until its editor is closed', async ({ acde }) => {
+zhTest('a document that is open cannot be deleted until its editor is closed', async ({ acde }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-docx', '新文档.docx')
   await list.locator('button[aria-label="删除 新文档.docx"]').click()
@@ -133,7 +137,7 @@ test('a document that is open cannot be deleted until its editor is closed', asy
   await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(0)
 }, { timeout: 240_000 })
 
-test('a double click makes one document, and a new document is not hidden by a search', async ({ acde }) => {
+zhTest('a double click makes one document, and a new document is not hidden by a search', async ({ acde }) => {
   const list = await openList(acde)
   await list.locator('#new-docx').dblclick()
   await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
@@ -164,7 +168,7 @@ test('a double click makes one document, and a new document is not hidden by a s
   await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(3)
 }, { timeout: 240_000 })
 
-test('dates and failures are shown in the language of the page', async ({ acde }) => {
+zhTest('dates and failures are shown in the language of the page', async ({ acde }) => {
   const list = await openList(acde)
   await list.locator('#new-docx').click()
   await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
@@ -183,7 +187,7 @@ test('dates and failures are shown in the language of the page', async ({ acde }
   expect(colours.plain).not.toBe(colours.failed)
 }, { timeout: 240_000 })
 
-test('an exact file name wins over another document with the same stem', async ({ acde }) => {
+zhTest('an exact file name wins over another document with the same stem', async ({ acde }) => {
   const list = await openList(acde)
   await acde.action('onlyoffice', 'create-document', { kind: 'docx', title: '报告.docx' })
   await acde.action('onlyoffice', 'create-document', { kind: 'xlsx', title: '报告.xlsx' })
@@ -192,7 +196,7 @@ test('an exact file name wins over another document with the same stem', async (
   expect(answer).toMatchObject({ ok: true, output: { document: { title: '报告.docx', kind: 'docx' }, shown: true } })
 }, { timeout: 240_000 })
 
-test('the count of documents stays true when one is made behind the list\'s back', async ({ acde }) => {
+zhTest('the count of documents stays true when one is made behind the list\'s back', async ({ acde }) => {
   const list = await openList(acde)
   await expect(list.locator('#status')).toHaveText('共 0 个文档')
   // The assistant's action makes a document: the row appears, and the count must not stay 0.
