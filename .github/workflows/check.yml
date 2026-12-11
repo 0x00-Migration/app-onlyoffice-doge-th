@@ -45,60 +45,91 @@ jobs:
           include-hidden-files: true
           retention-days: 30
 
+  # The end-to-end tests in four parallel groups, so that no group nears the hour: the five core
+  # features with the interface in English and in Chinese, and the list's and the editors' everyday
+  # actions. A test looks for words in the language of its run; one written for a language runs there
+  # only. A desktop session has several windows; a standalone session has the one the list is in.
   e2e:
-    name: End to end in the Linux runtime
+    name: End to end in the Linux runtime (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - name: Install acdev and the software renderer
-        run: |
-          curl -fsSL "$ACDEV_DIST/install.sh" | sh -s -- --version "$ACDEV_VERSION" --no-modify-path
-          echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
-          sudo apt-get update -qq
-          # acdev's headless Linux runtime draws through lavapipe when the runner has no GPU, and its
-          # native executable needs GStreamer's core and base video libraries.
-          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools poppler-utils libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libpipewire-0.3-0
-          # Report every remaining missing native library at once, before starting the application tests.
-          ! ldd "$HOME/.acdev/versions/$ACDEV_VERSION/libexec/acdev" | grep 'not found'
-      - run: acdev --version
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: e2e/desk
-      - name: Run the core features and the UI checks
-        # acdev reports a pass on the second attempt as flaky, not as proof of a stable first run.
-        run: |
-          acdev test --desktop e2e/desk --workers 1 --retries 1 --timeout 300000 \
-            e2e/close-window.e2e.ts e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
-            e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts \
-            e2e/input.e2e.ts e2e/list.e2e.ts e2e/manager.e2e.ts e2e/ui.e2e.ts e2e/editor-menu.e2e.ts \
-            e2e/open-window.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/pe-repaint.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
-      - name: Run the standalone startup, narrow-window and recovery checks
-        # The editor's scripts in their order and at any speed (startup-scripts), the open message
-        # retried through a long stall (startup-long-stall), then the list page in one window.
-        run: |
-          acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts e2e/startup-long-stall.e2e.ts e2e/startup-scripts.e2e.ts e2e/recovery.e2e.ts \
-            --workers 1 --retries 1 --timeout 300000
-      - name: Keep the test evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-results-${{ github.sha }}
-          path: .acde/test-results/
-          include-hidden-files: true
-          retention-days: 14
-
-  e2e-zh:
-    name: End to end in the Chinese interface
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core features and the interface, English
+            group: en-core
+            desktop: >-
+              e2e/close-window.e2e.ts
+              e2e/close-unsaved.e2e.ts
+              e2e/core-coedit.e2e.ts
+              e2e/core-document.e2e.ts
+              e2e/core-import.e2e.ts
+              e2e/core-presentation.e2e.ts
+              e2e/core-spreadsheet.e2e.ts
+              e2e/export-open.e2e.ts
+              e2e/input.e2e.ts
+              e2e/manager.e2e.ts
+              e2e/ui.e2e.ts
+              e2e/editor-menu.e2e.ts
+              e2e/open-window.e2e.ts
+            # The editor's scripts in their order and at any speed (startup-scripts), the open message
+            # retried through a long stall (startup-long-stall), then the list page in one window.
+            standalone: >-
+              e2e/responsive.e2e.ts
+              e2e/startup-retry.e2e.ts
+              e2e/startup-long-stall.e2e.ts
+              e2e/startup-scripts.e2e.ts
+              e2e/recovery.e2e.ts
+          - name: the list and the editors' everyday actions, English
+            group: en-more
+            desktop: >-
+              e2e/list-en.e2e.ts
+              e2e/list-open-flash.e2e.ts
+              e2e/open-request.e2e.ts
+              e2e/de-downloads.e2e.ts
+              e2e/de-review-tab.e2e.ts
+              e2e/sse-clipboard.e2e.ts
+              e2e/sse-styles-strip.e2e.ts
+              e2e/sse-hidden-header.e2e.ts
+              e2e/sse-grid.e2e.ts
+              e2e/sse-toolbar.e2e.ts
+              e2e/sse-scroll.e2e.ts
+              e2e/pe-slide-frame.e2e.ts
+              e2e/pe-repaint.e2e.ts
+          - name: core features and the Chinese labels, Chinese
+            group: zh-core
+            lang: zh_CN.UTF-8
+            desktop: >-
+              e2e/close-unsaved.e2e.ts
+              e2e/core-coedit.e2e.ts
+              e2e/core-document.e2e.ts
+              e2e/core-import.e2e.ts
+              e2e/core-presentation.e2e.ts
+              e2e/core-spreadsheet.e2e.ts
+              e2e/export-open.e2e.ts
+              e2e/list.e2e.ts
+              e2e/labels.e2e.ts
+              e2e/chinese-template.e2e.ts
+              e2e/pe-slide-frame.e2e.ts
+              e2e/pe-repaint.e2e.ts
+              e2e/sse-grid.e2e.ts
+              e2e/sse-toolbar.e2e.ts
+              e2e/sse-scroll.e2e.ts
+          - name: the list, text imports and the slideshow, Chinese
+            group: zh-more
+            lang: zh_CN.UTF-8
+            desktop: >-
+              e2e/labels-more.e2e.ts
+              e2e/import-formats.e2e.ts
+            # The list with 150 documents (list-many, its words are the Chinese list's), the slideshow in
+            # the one window of the session, and what the editor window says in Chinese while a script
+            # is late or never comes.
+            standalone: e2e/list-many.e2e.ts e2e/pe-slideshow.e2e.ts e2e/startup-scripts.e2e.ts
     env:
-      # The system's language, as the backend reads it: the editors come up in Chinese, and a new
-      # document is made from the package's Chinese template, as on a system in Chinese.
-      LANG: zh_CN.UTF-8
+      # The system's language, as the backend reads it: the editors and the list page come up in it,
+      # and a new document is made from the package's template of that language.
+      LANG: ${{ matrix.lang || 'en_US.UTF-8' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,19 +149,18 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: e2e/desk
-      - name: Run the core features and the Chinese labels in the Chinese interface
-        run: |
-          acdev test --desktop e2e/desk --workers 1 --retries 1 --timeout 300000 \
-            e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
-            e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts e2e/labels.e2e.ts \
-            e2e/chinese-template.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/pe-repaint.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
-      - name: Run what the editor window says while it loads slowly or not at all, in Chinese
-        run: acdev test e2e/startup-scripts.e2e.ts -t "longer than RequireJS|never comes" --workers 1 --retries 1 --timeout 300000
+      - name: Run the tests of a desktop session
+        # acdev reports a pass on the second attempt as flaky, not as proof of a stable first run.
+        if: matrix.desktop
+        run: acdev test --desktop e2e/desk --workers 1 --retries 1 --timeout 300000 ${{ matrix.desktop }}
+      - name: Run the tests of a standalone session
+        if: matrix.standalone
+        run: acdev test --workers 1 --retries 1 --timeout 300000 ${{ matrix.standalone }}
       - name: Keep the test evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-zh-results-${{ github.sha }}
+          name: e2e-results-${{ matrix.group }}-${{ github.sha }}
           path: .acde/test-results/
           include-hidden-files: true
           retention-days: 14
