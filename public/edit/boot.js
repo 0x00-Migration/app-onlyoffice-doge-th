@@ -8,7 +8,7 @@
 import { window as self } from 'acde:window'
 import { registerActions } from '../actions.js'
 import { askForSystemLanguage, editorUrl } from '../editor-url.js'
-import { documentOf, onLaterRequests, openDocumentWindow, saveToComputer, withExtension } from '../documents.js'
+import { documentOf, exportFile, onLaterRequests, openDocumentWindow, saveToComputer, withExtension } from '../documents.js'
 
 const params = new URLSearchParams(location.search)
 const documentId = params.get('doc')
@@ -227,13 +227,65 @@ async function saveDownload(url, suggestedName) {
 // browser is made to: a hidden frame is sent to the file's address. This runtime has no download from
 // a frame — nothing would arrive — so the engine's one function for it is replaced, and the file is
 // saved where the user chooses instead.
+//
+// Three tiles of the "下载为" panel do not survive that path here. JPG and PNG are rasterised by the
+// engine from a canvas this runtime sometimes leaves unpainted, so the engine then keeps silent and no
+// file ever arrives (and when one does, it is proposed as "文档.bin", a name without an extension of
+// the chosen format, since the engine hands over an address that has none in it). HTML never comes
+// back at all. All three the app's own converter makes from the document's file, so the click on such
+// a tile is taken over and the copy is made the way the document list makes its exports.
+const SERVICE_MADE_FORMATS = ['jpg', 'png', 'html']
+let pickedDownloadFormat = null
+
+function watchPickedDownloadFormat() {
+  // The tiles watched here are the document editor's; the other editors' downloads (the
+  // presentation's JPG/PNG among them) stay with the engine.
+  if (!location.pathname.includes('/documenteditor/')) return
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (!(event.target instanceof Element)) return
+      const tile = event.target.closest('#panel-saveas .format-item')
+      if (!tile) return
+      const icon = tile.querySelector('[class*="svg-format-"]')
+      const match = icon ? /svg-format-([a-z0-9]+)/i.exec(icon.className) : null
+      pickedDownloadFormat = match ? match[1].toLowerCase() : null
+      if (pickedDownloadFormat && SERVICE_MADE_FORMATS.includes(pickedDownloadFormat)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        void saveServiceCopy(pickedDownloadFormat)
+      }
+    },
+    true,
+  )
+}
+
+// A copy of the document in one of the formats the engine cannot reliably make here (documents.js).
+async function saveServiceCopy(format) {
+  try {
+    // Upstream's own tile handler closes the file menu before it goes; the taken-over click must too,
+    // or the panel stays over the page and every later menu click lands on it.
+    const app = window.DE || window.PE || window.SSE
+    const left = app && typeof app.getController === 'function' ? app.getController('LeftMenu') : null
+    const fileMenu = left && left.leftMenu && typeof left.leftMenu.getMenu === 'function' ? left.leftMenu.getMenu('file') : null
+    if (fileMenu && typeof fileMenu.hide === 'function') fileMenu.hide()
+    say(t('正在导出…', 'Exporting…'), 'info')
+    const bytes = await exportFile(documentId, docPayload.fileType || 'docx', format)
+    const saved = await saveToComputer(bytes, withExtension(docPayload.title, format))
+    say(saved ? t(`已导出 ${saved}`, `Exported ${saved}`) : t('已取消导出', 'Export cancelled'), 'info')
+  } catch (error) {
+    say(errorText(t('导出失败', 'Export failed'), error))
+  }
+}
+
 function takeOverDownloads() {
   const engine = window.AscCommon
   if (!engine) return
   const saveInstead = (url) => {
-    // ".../output.docx/<title>.docx": the format is the extension of the file the service made.
+    // ".../output.docx/<title>.docx": the format is the extension of the file the service made. A file
+    // the engine made itself has no such extension; the format the user picked is used instead.
     const extension = new URL(url, location.href).pathname.match(/\.([a-z0-9]+)\/?$/i)
-    const name = withExtension(docPayload.title, extension ? extension[1] : 'bin')
+    const name = withExtension(docPayload.title, extension ? extension[1] : pickedDownloadFormat || 'bin')
     saveDownload(url, name).catch((error) => say(errorText(t('导出失败', 'Export failed'), error)))
   }
   // The engine defines that function in a script it loads later (sdk-all.js), by plain assignment.
@@ -254,6 +306,16 @@ function protectUnsavedClose() {
   if (!api || api.__unsavedCloseProtected || typeof api.asc_undoAllChanges !== 'function') return
   api.asc_undoAllChanges = () => saveNow()
   api.__unsavedCloseProtected = true
+}
+
+// The document editor's 比较 and 合并 buttons ask the engine to open a local file dialog, which this
+// runtime has no way to answer: a click on either only lights the button up, and nothing else happens.
+// Their mail-merge neighbour is answered with a message instead, but these two would stay silent dead
+// buttons, so the toolbar does not offer them here at all (review/track changes on the same tab work).
+function hideUnavailableComparison() {
+  for (const id of ['slot-btn-compare', 'slot-btn-combine']) {
+    for (const slot of document.querySelectorAll(`#${id}`)) slot.style.display = 'none'
+  }
 }
 
 // From the moment the document is open, this runtime draws some of the icons that were on screen before
@@ -660,7 +722,9 @@ function onMessage(event) {
       redrawIcons()
       watchToolbarTabs()
       noticeInAbout()
+      watchPickedDownloadFormat()
       void watchEditorSaveRequests()
+      if (location.pathname.includes('/documenteditor/')) hideUnavailableComparison()
       if (location.pathname.includes('/spreadsheeteditor/')) {
         fixSpreadsheetClipboard()
         closeCellStylesGallery()
