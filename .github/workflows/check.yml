@@ -91,6 +91,7 @@ jobs:
               e2e/de-review-tab.e2e.ts
               e2e/de-clipboard.e2e.ts
               e2e/pe-clipboard.e2e.ts
+              e2e/dialog-input.e2e.ts
               e2e/sse-clipboard.e2e.ts
               e2e/sse-styles-strip.e2e.ts
               e2e/sse-hidden-header.e2e.ts
@@ -110,6 +111,7 @@ jobs:
               e2e/core-presentation.e2e.ts
               e2e/core-spreadsheet.e2e.ts
               e2e/export-open.e2e.ts
+              e2e/dialog-input.e2e.ts
               e2e/list.e2e.ts
               e2e/labels.e2e.ts
               e2e/chinese-template.e2e.ts

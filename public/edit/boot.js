@@ -760,7 +760,7 @@ function watchFullScreenExit() {
 // ONLYOFFICE Docs is used here in a modified version, and its licence asks a modified version to say so
 // where the user can see it, with the licence within reach: the editor's About box says it, and shows
 // the licence's full text (the backend's /license.txt) on request.
-const MODIFIED_ON = '2026-12-08'
+const MODIFIED_ON = '2026-12-11'
 
 function noticeInAbout(attempt = 0) {
   const app = window.DE || window.PE || window.SSE

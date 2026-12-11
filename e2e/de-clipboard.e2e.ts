@@ -127,10 +127,10 @@ test('document chords and context menu copy, cut and paste text and tables, and 
   await pause(100)
   await editor.mouse.up({ button: 'right' })
   await pause(700)
-  const menuItem = (label: string) =>
-    `(() => { const ms = [...document.querySelectorAll('.dropdown-menu')].filter((e) => e.getBoundingClientRect().width > 0); const m = ms[ms.length - 1]; if (!m) return null; return [...m.querySelectorAll('.menu-item')].find((i) => i.textContent.trim() === ${JSON.stringify(label)} && i.getBoundingClientRect().height > 0) || null })()`
-  expect(await editor.evaluate(`Boolean(${menuItem('复制')})`), 'context menu has 复制').toBe(true)
-  await clickElement(editor, menuItem('复制'))
+  const menuItem = (pattern: string) =>
+    `(() => { const ms = [...document.querySelectorAll('.dropdown-menu')].filter((e) => e.getBoundingClientRect().width > 0); const m = ms[ms.length - 1]; if (!m) return null; return [...m.querySelectorAll('.menu-item')].find((i) => new RegExp(${JSON.stringify(pattern)}).test(i.textContent.trim()) && i.getBoundingClientRect().height > 0) || null })()`
+  expect(await editor.evaluate(`Boolean(${menuItem('^(复制|Copy)$')})`), 'context menu has 复制').toBe(true)
+  await clickElement(editor, menuItem('^(复制|Copy)$'))
   await pause(500)
   expect((await clipText(editor)).trim()).toBe('表格词')
   // paste through the context menu one cell over
@@ -143,8 +143,8 @@ test('document chords and context menu copy, cut and paste text and tables, and 
   await pause(100)
   await editor.mouse.up({ button: 'right' })
   await pause(700)
-  expect(await editor.evaluate(`Boolean(${menuItem('粘贴')})`), 'context menu has 粘贴').toBe(true)
-  await clickElement(editor, menuItem('粘贴'))
+  expect(await editor.evaluate(`Boolean(${menuItem('^(粘贴|Paste)$')})`), 'context menu has 粘贴').toBe(true)
+  await clickElement(editor, menuItem('^(粘贴|Paste)$'))
   await pause(600)
   text = await allText(editor)
   expect(count(text, '表格词')).toBe(3)
