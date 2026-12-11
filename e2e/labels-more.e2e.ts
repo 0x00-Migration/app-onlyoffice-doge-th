@@ -1,21 +1,25 @@
 // A second layer of the Chinese interface, beyond e2e/labels.e2e.ts: the symbol dialog's Unicode range
 // names (the package ships no Simplified Chinese table for them), the equation symbols' names, the
 // spreadsheet's settings pane, and the presentation's export-video dialog. All are corrected by
-// tools/fix-zh-labels.ts; what the editors show is asserted here. Screenshots go to /tmp/agent-l10n,
-// tagged before/after by the L10N_TAG environment variable, to be looked at by eye.
+// tools/fix-zh-labels.ts; what the editors show is asserted here. Screenshots go into the test's own
+// home directory (acdev's screenshot(path) does not make the directories of its path), to be looked at
+// by eye.
+import { mkdirSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { clickElement, createAndOpen, openList, pause, toolbarIconButton } from './helpers.ts'
 
 const inChinese = /^zh/i.test(process.env.LANG || '')
 const zhTest = inChinese ? test : test.skip
-const tag = process.env.L10N_TAG || 'run'
-const shot = (name: string) => `/tmp/agent-l10n/${tag}-${name}.png`
+const shot = (home: string, name: string) => {
+  mkdirSync(`${home}/shots`, { recursive: true })
+  return `${home}/shots/${name}.png`
+}
 
 const openWindow = `(() => [...document.querySelectorAll('.asc-window')].filter((w) => w.getBoundingClientRect().width > 0)[0] || null)()`
 const paneItem = (texts: string[]) =>
   `(() => { const labels = ${JSON.stringify(texts)}; const all = [...document.querySelectorAll('#file-menu-panel *')].filter((e) => e.getBoundingClientRect().width > 0 && labels.includes(e.textContent.trim())); return all.find((e) => ![...e.children].some((c) => labels.includes(c.textContent.trim()))) || null })()`
 
-zhTest('the document editor names equation symbols and symbol ranges in Chinese', async ({ acde }) => {
+zhTest('the document editor names equation symbols and symbol ranges in Chinese', async ({ acde, home }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-docx', '新文档.docx')
 
@@ -41,13 +45,13 @@ zhTest('the document editor names equation symbols and symbol ranges in Chinese'
   )
   expect(range, 'the range combo shows a Chinese name').toMatch(/[\u4e00-\u9fff]/)
   expect(range, 'the range combo is not left in English').not.toMatch(/[A-Za-z]{3,}/)
-  await editor.screenshot({ path: shot('symbol-dialog') })
+  await editor.screenshot({ path: shot(home, 'symbol-dialog') })
 
   await editor.keyboard.press('escape')
   await pause(500)
 }, { timeout: 240_000 })
 
-zhTest('the spreadsheet settings are in simplified Chinese throughout', async ({ acde }) => {
+zhTest('the spreadsheet settings are in simplified Chinese throughout', async ({ acde, home }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-xlsx', '新表格.xlsx')
 
@@ -81,7 +85,7 @@ zhTest('the spreadsheet settings are in simplified Chinese throughout', async ({
   await clickElement(editor, "(() => { const e = document.querySelector('#fms-cmb-func-locale .dropdown-toggle'); e && e.scrollIntoView({ block: 'center' }); return e })()")
   await pause(900)
   const items = await editor.evaluate<string[]>(`[...document.querySelectorAll('#fms-cmb-func-locale .dropdown-menu li a')].filter((e) => e.getBoundingClientRect().width > 0).map((e) => e.textContent.trim())`)
-  await editor.screenshot({ path: shot('sse-formula-languages') })
+  await editor.screenshot({ path: shot(home, 'sse-formula-languages') })
   expect(items, 'formula languages in simplified Chinese').toContain('捷克语')
   expect(items, 'no traditional 捷克語').not.toContain('捷克語')
 
@@ -89,7 +93,7 @@ zhTest('the spreadsheet settings are in simplified Chinese throughout', async ({
   await pause(300)
 }, { timeout: 240_000 })
 
-zhTest('the presentation exports a video through a Chinese dialog', async ({ acde }) => {
+zhTest('the presentation answers the video tile in Chinese: the export dialog, or the warning that this browser cannot make one', async ({ acde, home }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-pptx', '新演示文稿.pptx')
 
@@ -107,16 +111,19 @@ zhTest('the presentation exports a video through a Chinese dialog', async ({ acd
   await clickElement(editor, "(() => { const b = document.querySelector('#panel-saveas .format-item button[format=\"video\"]'); return b || null })()")
   await pause(1500)
 
-  // The export-video dialog was in English altogether.
+  // The export-video dialog was in English altogether. On a runtime whose browser cannot make a video
+  // (the Linux CI runner) the tile is answered with a warning that says so, in Chinese as well.
   const dialog = await editor.evaluate<string>(`${openWindow} ? ${openWindow}.textContent : ''`)
-  expect(dialog).toContain('格式')
-  expect(dialog).toContain('视频')
-  expect(dialog).toContain('分辨率')
-  expect(dialog).toContain('全高清 (1080p)')
-  expect(dialog).toContain('所有幻灯片')
-  expect(dialog).toContain('帧率')
-  await editor.screenshot({ path: shot('export-video-dialog') })
+  if (!/当前浏览器不支持此导出格式/.test(dialog)) {
+    expect(dialog).toContain('格式')
+    expect(dialog).toContain('视频')
+    expect(dialog).toContain('分辨率')
+    expect(dialog).toContain('全高清 (1080p)')
+    expect(dialog).toContain('所有幻灯片')
+    expect(dialog).toContain('帧率')
+  }
+  await editor.screenshot({ path: shot(home, 'export-video-dialog') })
 
-  await clickElement(editor, `[...document.querySelectorAll('.asc-window .dlg-btn')].filter((b) => b.getBoundingClientRect().width > 0).find((b) => /^(取消|Cancel)$/.test(b.textContent.trim()))`)
+  await clickElement(editor, `[...document.querySelectorAll('.asc-window .dlg-btn')].filter((b) => b.getBoundingClientRect().width > 0).find((b) => /^(取消|确定|Cancel|OK)$/.test(b.textContent.trim()))`)
   await pause(600)
 }, { timeout: 240_000 })
