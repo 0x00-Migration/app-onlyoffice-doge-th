@@ -2,7 +2,8 @@
 // the newest first and stays put while a search is active, and rename and delete work from a search.
 // Standalone session: the list window only.
 import { expect, test } from 'acdev/test'
-import { openList, pause } from './helpers.ts'
+// Its words are the Chinese list's: it runs where the run is Chinese.
+import { openList, pause, zhTest } from './helpers.ts'
 
 const TOTAL = 150
 
@@ -10,7 +11,7 @@ async function rowCount(list: any): Promise<number> {
   return list.evaluate(`document.querySelectorAll('#document-rows tr[data-id]').length`)
 }
 
-test('150 documents: painting, counting, search, scrolling, order, rename and delete', async ({ app, acde }) => {
+zhTest('150 documents: painting, counting, search, scrolling, order, rename and delete', async ({ app, acde }) => {
   for (let i = 1; i <= TOTAL; i++) {
     const made = await acde.action('onlyoffice', 'create-document', { kind: 'docx', title: `批量文档${String(i).padStart(3, '0')}.docx` })
     expect(made).toMatchObject({ ok: true })
@@ -64,18 +65,19 @@ test('150 documents: painting, counting, search, scrolling, order, rename and de
   await expect.poll(() => rowCount(list), { timeout: 10_000 }).toBe(TOTAL)
   await expect(list.locator('#status')).toHaveText(`共 ${TOTAL} 个文档`)
 
-  // Scrolling reaches the end and back, and the rows are where they were.
+  // Scrolling reaches the end and back, and the rows are where they were. The page itself scrolls
+  // (the list has no scroll region of its own). A row is looked for by its name: this runtime gives
+  // the rows that are off screen no box, so the last row of the list is not found by its position.
   const beforeScroll = await list.evaluate<string[]>(`[...document.querySelectorAll('#document-rows td.name')].slice(0, 2).map((cell) => cell.textContent)`)
-  await list.evaluate(`document.querySelector('main').scrollTo(0, document.querySelector('main').scrollHeight)`)
-  await pause(500)
-  const lastVisible = await list.evaluate<boolean>(`(() => {
-    const rows = document.querySelectorAll('#document-rows tr[data-id]')
-    const last = rows[rows.length - 1].getBoundingClientRect()
-    const main = document.querySelector('main').getBoundingClientRect()
-    return last.top < main.bottom && last.bottom > main.top
-  })()`)
-  expect(lastVisible).toBe(true)
-  await list.evaluate(`document.querySelector('main').scrollTo(0, 0)`)
+  await list.evaluate(`window.scrollTo(0, document.documentElement.scrollHeight)`)
+  const oldestInView = `(() => {
+    const cell = [...document.querySelectorAll('#document-rows td.name')].find((c) => c.textContent === ${JSON.stringify('批量文档001.docx')})
+    if (!cell) return false
+    const r = cell.getBoundingClientRect()
+    return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight
+  })()`
+  await expect.poll(() => list.evaluate<boolean>(oldestInView), { timeout: 10_000, message: 'the oldest document can be scrolled into view' }).toBe(true)
+  await list.evaluate(`window.scrollTo(0, 0)`)
   await pause(500)
   const afterScroll = await list.evaluate<string[]>(`[...document.querySelectorAll('#document-rows td.name')].slice(0, 2).map((cell) => cell.textContent)`)
   expect(afterScroll).toEqual(beforeScroll)

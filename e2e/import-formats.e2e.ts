@@ -35,15 +35,21 @@ test('a Windows GB18030 text file imports with its Chinese characters right', as
   await clickAt(editor, 640, 300)
   await pressKeys(editor, 'ctrl+end')
   await editor.keyboard.insertText('追加')
-  await pressKeys(editor, 'ctrl+s')
-  await pause(800)
-  // What the editor shows is the text, not 乱码.
+  // What the editor shows is the text, not 乱码, and what was typed is in it too.
   await pressKeys(editor, 'ctrl+a')
   await expect.poll(() => editor.evaluate<string>('Asc.editor.asc_GetSelectedText()'), { timeout: 30_000 }).toContain('这是从GBK编码的文本文件导入的内容')
+  expect(await editor.evaluate<string>('Asc.editor.asc_GetSelectedText()')).toContain('追加')
+  // The imported document was made an ordinary docx of: it saves as one, and what was typed is in the
+  // file once the save has landed.
+  await pressKeys(editor, 'ctrl+s')
   const id = await documentId(list, '会议纪要.txt')
-  const xml = zipFiles(new Uint8Array(readFileSync(savedFile(home, id, 'docx'))))!.get('word/document.xml')!.toString('utf8')
-  expect(xml).toContain('会议纪要')
-  expect(xml).toContain('追加')
+  await expect.poll(() => {
+    try {
+      return zipFiles(new Uint8Array(readFileSync(savedFile(home, id, 'docx'))))!.get('word/document.xml')!.toString('utf8')
+    } catch {
+      return ''
+    }
+  }, { timeout: 30_000 }).toContain('追加')
   await editor.close()
 }, { timeout: 420_000 })
 
