@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { clickAt, clickElement, editorReady, openList, pause, pressKeys, savedFile, toolbarIconButton } from './helpers.ts'
+import { clickAt, clickElement, CREATED, editorReady, NEW_SLIDES, openList, OPEN, pause, pressKeys, savedFile, toolbarIconButton } from './helpers.ts'
 
 // Copy positions of slide-sized images onto the view canvas, as the engine draws them. Installed as
 // an init script, so the first draw of the opened editor is captured too.
@@ -118,9 +118,9 @@ test('the current slide keeps its title visible across slide changes', async ({ 
   if (app) await win.resize(1280, 800)
   await win.addInitScript(HOOK)
   await win.locator('#new-pptx').click()
-  await expect(win.locator('#status')).toHaveText('已新建 新演示文稿.pptx', { timeout: 30_000 })
+  await expect(win.locator('#status')).toHaveText(`${CREATED} ${NEW_SLIDES}`, { timeout: 30_000 })
   const before = new Set((await acde.windows()).map((window) => window.id))
-  await win.locator('#document-rows button[aria-label="打开 新演示文稿.pptx"]').click()
+  await win.locator(`#document-rows button[aria-label="${OPEN} ${NEW_SLIDES}"]`).click()
   // The desktop gives the document a window of its own; a session with one window only shows the
   // editor in place of the list. Wait for whichever of the two happens.
   let editor = win

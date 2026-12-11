@@ -6,6 +6,8 @@ import {
   clickAt,
   createAndOpen,
   documentId,
+  EXPORT_TO,
+  NEW_DOC,
   openExisting,
   openList,
   pressKeys,
@@ -26,7 +28,7 @@ test('the native window close waits for the unsaved edit to reach the file', asy
   await acde.chooseSaveFile(exported)
   await acde.desktop.evaluate(`import('acde:windows').then(({ windows }) => windows.close(${JSON.stringify(windowId)}))`)
   // Start the export while close may still be waiting for its save. It must not read the preceding file.
-  await list.locator('button[aria-label="导出到本机 新文档.docx"]').click()
+  await list.locator(`button[aria-label="${EXPORT_TO} ${NEW_DOC}"]`).click()
   await editor.waitFor({ state: 'closed', timeout: 45_000 })
   await expect.poll(() => {
     try {

@@ -2,7 +2,7 @@
 // are asked for, whatever order their answers arrive in, and an answer that is slow or cut off must not
 // end the loading (public/edit/modules.js).
 import { expect, test } from 'acdev/test'
-import { editorReady, goToCell, openList, pressKeys, readCell } from './helpers.ts'
+import { CREATED, editorReady, goToCell, NEW_SHEET, openList, OPEN, pressKeys, readCell } from './helpers.ts'
 
 const PROGRESS = 'window.__editorScripts ? ({ asked: window.__editorScripts.asked, run: window.__editorScripts.run, retried: window.__editorScripts.retried, failed: window.__editorScripts.failed }) : null'
 
@@ -63,7 +63,7 @@ const withScript = (list: any, script: string) =>
 
 async function newSpreadsheet(list: any) {
   await list.locator('#new-xlsx').click()
-  await expect(list.locator('#status')).toHaveText('已新建 新表格.xlsx')
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_SHEET}`)
 }
 
 test('a script that arrives late is run after the ones asked for before it', async ({ acde, app }) => {
@@ -72,7 +72,7 @@ test('a script that arrives late is run after the ones asked for before it', asy
   // a dependency. Arriving after them, it used to be run after them too.
   await withScript(list, interfere('common/main/lib/component/BaseView.js', { ms: 3000 }))
   await newSpreadsheet(list)
-  await list.locator('button[aria-label="打开 新表格.xlsx"]').click()
+  await list.locator(`button[aria-label="${OPEN} ${NEW_SHEET}"]`).click()
   await editorReady(list)
   expect(await list.evaluate<string | null>('window.__interferedScript || null')).toContain('BaseView.js')
   const progress = await list.evaluate<any>(PROGRESS)
@@ -88,7 +88,7 @@ test('a script whose answer is cut off is asked for again', async ({ acde, app }
   // script being gone for good, and the page never comes up.
   await withScript(list, interfere('spreadsheeteditor/main/app/controller/Toolbar.js', { fail: true }))
   await newSpreadsheet(list)
-  await list.locator('button[aria-label="打开 新表格.xlsx"]').click()
+  await list.locator(`button[aria-label="${OPEN} ${NEW_SHEET}"]`).click()
   await editorReady(list)
   expect(await list.evaluate<string | null>('window.__interferedScript || null')).toContain('controller/Toolbar.js')
   const progress = await list.evaluate<any>(PROGRESS)
@@ -103,7 +103,7 @@ test('a script that takes longer than RequireJS allows still finishes the loadin
   // never comes up. The editor's toolbar is loaded 36 seconds late.
   await withScript(list, interfere('spreadsheeteditor/main/app/controller/Toolbar.js', { ms: 36000 }))
   await newSpreadsheet(list)
-  await list.locator('button[aria-label="打开 新表格.xlsx"]').click()
+  await list.locator(`button[aria-label="${OPEN} ${NEW_SHEET}"]`).click()
   // Said so in the meantime, in words and not as an error.
   const notice = list.locator('#editor-window-message')
   await expect(notice).toBeVisible({ timeout: 40000 })
@@ -127,7 +127,7 @@ test('a script that never comes is said so, instead of waiting for good', async 
   const list = await openList(acde, app ?? undefined)
   await withScript(list, interfere('spreadsheeteditor/main/app/controller/Statusbar.js', { fail: true, always: true }))
   await newSpreadsheet(list)
-  await list.locator('button[aria-label="打开 新表格.xlsx"]').click()
+  await list.locator(`button[aria-label="${OPEN} ${NEW_SHEET}"]`).click()
   const notice = list.locator('#editor-window-message')
   await expect(notice).toBeVisible({ timeout: 60000 })
   expect(await notice.textContent()).toMatch(/编辑器加载失败|could not be loaded/)
