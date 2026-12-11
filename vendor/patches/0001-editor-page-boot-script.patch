@@ -10,7 +10,13 @@
      <title>ONLYOFFICE Document Editor</title>
      <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=IE8"/>
-@@ -449,5 +452,6 @@
+@@ -444,10 +447,12 @@
+             document.write('<script src="../../../../sdkjs/vendor/string.js"><\/script>'));
+     </script>
+     <script src="../../../vendor/requirejs/require.js"></script>
++<script src="/edit/modules.js"></script>
+     <script>
+         isIEBrowser === true ? require(['ie/app']) : require(['app']);
      </script>
  
      <link rel="stylesheet" href="../../../apps/documenteditor/main/resources/css/app.css" media="print" onload="this.media='all'">
@@ -29,7 +35,12 @@
      <title>ONLYOFFICE Document Editor</title>
      <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=IE8"/>
-@@ -536,5 +539,6 @@
+@@ -532,9 +535,11 @@
+             document.write('<script src="../../../../sdkjs/vendor/string.js"><\/script>'));
+     </script>
+     <script src="../../../vendor/requirejs/require.js"></script>
++<script src="/edit/modules.js"></script>
+     <script>
          isIEBrowser === true ? require(['ie/app']) : require(['app']);
      </script>
      <link rel="stylesheet" href="../../../apps/spreadsheeteditor/main/resources/css/app.css" media="print" onload="this.media='all'">    
@@ -50,7 +61,13 @@
      <title>ONLYOFFICE Presentation Editor</title>
      <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=IE8"/>
-@@ -469,5 +472,6 @@
+@@ -464,10 +467,12 @@
+             document.write('<script src="../../../../sdkjs/vendor/string.js"><\/script>'));
+     </script>
+     <script src="../../../vendor/requirejs/require.js"></script>
++<script src="/edit/modules.js"></script>
+     <script>
+         isIEBrowser === true ? require(['ie/app']) : require(['app']);
      </script>
  
      <link rel="stylesheet" href="../../../apps/presentationeditor/main/resources/css/app.css" media="print" onload="this.media='all'">

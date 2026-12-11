@@ -48,7 +48,7 @@ jobs:
   e2e:
     name: End to end in the Linux runtime
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +77,11 @@ jobs:
             e2e/input.e2e.ts e2e/list.e2e.ts e2e/manager.e2e.ts e2e/ui.e2e.ts e2e/editor-menu.e2e.ts \
             e2e/open-window.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/pe-repaint.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
       - name: Run the standalone startup, narrow-window and recovery checks
-        run: acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts e2e/recovery.e2e.ts --workers 1 --retries 1 --timeout 240000
+        # The editor's scripts in their order and at any speed (startup-scripts), the open message
+        # retried through a long stall (startup-long-stall), then the list page in one window.
+        run: |
+          acdev test e2e/responsive.e2e.ts e2e/startup-retry.e2e.ts e2e/startup-long-stall.e2e.ts e2e/startup-scripts.e2e.ts e2e/recovery.e2e.ts \
+            --workers 1 --retries 1 --timeout 300000
       - name: Keep the test evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,7 +94,7 @@ jobs:
   e2e-zh:
     name: End to end in the Chinese interface
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # The system's language, as the backend reads it: the editors come up in Chinese, and a new
       # document is made from the package's Chinese template, as on a system in Chinese.
@@ -120,6 +124,8 @@ jobs:
             e2e/close-unsaved.e2e.ts e2e/core-coedit.e2e.ts e2e/core-document.e2e.ts e2e/core-import.e2e.ts \
             e2e/core-presentation.e2e.ts e2e/core-spreadsheet.e2e.ts e2e/export-open.e2e.ts e2e/labels.e2e.ts \
             e2e/chinese-template.e2e.ts e2e/pe-slide-frame.e2e.ts e2e/pe-repaint.e2e.ts e2e/sse-grid.e2e.ts e2e/sse-toolbar.e2e.ts e2e/sse-scroll.e2e.ts
+      - name: Run what the editor window says while it loads slowly or not at all, in Chinese
+        run: acdev test e2e/startup-scripts.e2e.ts -t "longer than RequireJS|never comes" --workers 1 --retries 1 --timeout 300000
       - name: Keep the test evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

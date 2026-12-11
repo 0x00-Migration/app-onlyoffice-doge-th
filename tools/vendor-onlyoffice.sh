@@ -16,7 +16,8 @@
 # - The upstream server source is copied as-is except for a fixed deny-list
 #   (node_modules, lockfiles, .git, tests, docs) pruned at any depth.
 # - Four content modifications are made, each recorded as a git-apply-able unified patch:
-#   four script lines in the three editor index.html files (the app's integration script), one
+#   four script lines in the three editor index.html files (the app's integration script and the
+#   ordered loading of the editor's own scripts), one
 #   line of the document service's sources (where it loads axios from a folder this app does
 #   not have), the version the document service reports (a placeholder in the sources), and
 #   the cell editor's insertion of a non-BMP character.
@@ -295,22 +296,27 @@ diff -u --label "a/$DEFINES_REL" "$DEFINES_ORIG" --label "b/$DEFINES_REL" "$DEFI
 [ "$rc" -le 1 ] || { echo "error: diff failed for $DEFINES_REL" >&2; exit 1; }
 
 echo "== [7/9] generating boot-script patch"
-# Three script lines and one stylesheet go into each desktop editor's index.html, so that the window
+# Four script lines and one stylesheet go into each desktop editor's index.html, so that the window
 # runs the editor as its page with this app's integration script in the same window:
 #   - at the start of <head>, one that keeps the messages the editor posts until the integration script
 #     has loaded (the editor could announce itself earlier), the app's compatibility script
 #     (public/edit/compat.js), which has to be in place before any of the editor's scripts runs, and its
 #     compatibility stylesheet (public/edit/compat.css), which has to be in place before the editor's
 #     controls are clicked;
+#   - right after RequireJS, the script that has the editor's own scripts run in the order they are
+#     asked for (public/edit/modules.js): it has to be in place before the first require call;
 #   - the integration script itself (public/edit/boot.js), at the end of the page.
 # They are captured as a unified diff, so they can be reviewed and re-applied.
 BOOT_LINE='<script type="module" src="/edit/boot.js"></script>'
 COMPAT_LINE='<script src="/edit/compat.js"></script>'
 COMPAT_CSS_LINE='<link rel="stylesheet" href="/edit/compat.css">'
+MODULES_LINE='<script src="/edit/modules.js"></script>'
+REQUIRE_LINE='vendor/requirejs/require.js"></script>'
 KEEP_LINE='<script>window.__onlyofficeEarlyEvents=[];window.__onlyofficeEarlyListener=function(e){e.source===window&&typeof e.data==="string"&&e.data[0]==="{"&&window.__onlyofficeEarlyEvents.push(e.data)};window.addEventListener("message",window.__onlyofficeEarlyListener,false)</script>'
 # Shell quoting inside awk programs is avoided by keeping the programs in variables.
 ADD_KEEP='{ print } !kept && index($0, "<head>") > 0 { print keep; print compat; print style; kept = 1 }'
 ADD_BOOT='index($0, "</body>") > 0 && !done { print boot; done = 1 } { print }'
+ADD_MODULES='{ print } !added && index($0, require) > 0 { print modules; added = 1 }'
 PATCH="$VPATCH/0001-editor-page-boot-script.patch"
 : > "$PATCH"
 for e in documenteditor spreadsheeteditor presentationeditor; do
@@ -318,11 +324,14 @@ for e in documenteditor spreadsheeteditor presentationeditor; do
   dst="$VEND/web-apps/apps/$e/main/index.html"
   [ -f "$src" ] || { warn "index.html missing for $e, patch incomplete"; continue; }
   grep -q '<head>' "$src" || { echo "error: $src has no <head> tag to add the keeping script to" >&2; exit 1; }
+  [ "$(grep -cF "$REQUIRE_LINE" "$src")" = 1 ] || { echo "error: $src does not load RequireJS exactly once, as the ordered-loading script is added after it" >&2; exit 1; }
   if grep -q '</body>' "$src"; then
-    awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" -v style="$COMPAT_CSS_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" > "$dst.tmp"
+    awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" -v style="$COMPAT_CSS_LINE" "$ADD_KEEP" "$src" | awk -v boot="$BOOT_LINE" "$ADD_BOOT" \
+      | awk -v require="$REQUIRE_LINE" -v modules="$MODULES_LINE" "$ADD_MODULES" > "$dst.tmp"
   else
     # Malformed HTML without a body close tag: the boot line goes at the end of the file instead.
-    { awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" -v style="$COMPAT_CSS_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } > "$dst.tmp"
+    { awk -v keep="$KEEP_LINE" -v compat="$COMPAT_LINE" -v style="$COMPAT_CSS_LINE" "$ADD_KEEP" "$src"; [ -z "$(tail -c 1 "$src")" ] || echo; printf '%s\n' "$BOOT_LINE"; } \
+      | awk -v require="$REQUIRE_LINE" -v modules="$MODULES_LINE" "$ADD_MODULES" > "$dst.tmp"
   fi
   mv "$dst.tmp" "$dst"
   rel="web-apps/apps/$e/main/index.html"

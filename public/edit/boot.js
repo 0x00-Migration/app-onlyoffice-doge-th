@@ -14,6 +14,10 @@ const params = new URLSearchParams(location.search)
 const documentId = params.get('doc')
 // In a session with one window only the editor was shown in place of the document list: Back leads there.
 const backToList = params.get('back') === '1'
+// The language the editor is shown in (editor-url.js): Chinese on a system in Chinese, English on any
+// other. What this script says to the user is in it too.
+const LANG = params.get('lang') || navigator.language || 'en'
+const t = (zh, en) => (/^zh/i.test(LANG) ? zh : en)
 
 let editorConfig = null
 let docPayload = null
@@ -76,6 +80,13 @@ function say(text, kind = 'error') {
   message.style.background = kind === 'info' ? 'rgba(44, 62, 80, 0.94)' : '#c0392b'
 }
 
+// What went wrong, in words of this app, followed by what was caught when that says anything.
+function errorText(what, caught) {
+  const detail = caught instanceof Error ? caught.message : typeof caught === 'string' ? caught : ''
+  if (!detail || detail === what) return what
+  return /^zh/i.test(LANG) ? `${what}：${detail}` : `${what}: ${detail}`
+}
+
 function tellEditor(command, data) {
   // The editor's gateway takes the data of each command by name ("init" carries the configuration as
   // `config`, "openDocument" the document as `doc`), and only accepts messages from its own origin.
@@ -101,7 +112,7 @@ function scheduleOpenRetry() {
   openRetryTimer = setTimeout(() => {
     if (documentReady) return
     if (openRetryCount >= OPEN_RETRY_LIMIT) {
-      say('文档打开超时，请关闭窗口后重试。')
+      say(t('文档打开超时，请关闭窗口后重新打开。', 'The document took too long to open. Close this window and open it again.'))
       return
     }
     openRetryCount++
@@ -114,7 +125,7 @@ function scheduleOpenRetry() {
 async function load() {
   const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/open`)
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.error || `无法打开文档（HTTP ${response.status}）`)
+  if (!response.ok) throw new Error(body.error || `${t('无法打开文档', 'The document could not be opened')} (HTTP ${response.status})`)
   return body
 }
 
@@ -134,7 +145,7 @@ function editorOfWindow(number) {
     `</svg>`
   return {
     id: `window-${number}`,
-    name: `编辑者 ${10 + (hash % 90)}`,
+    name: `${t('编辑者', 'Editor')} ${10 + (hash % 90)}`,
     image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(picture)}`,
   }
 }
@@ -207,9 +218,9 @@ function configuration({ document: meta, editor }) {
 // A file the document service made (a PDF or a copy to download) is saved where the user chooses.
 async function saveDownload(url, suggestedName) {
   const response = await fetch(url)
-  if (!response.ok) throw new Error(`读取导出文件失败（HTTP ${response.status}）`)
+  if (!response.ok) throw new Error(`${t('读取导出的文件失败', 'The exported file could not be read')} (HTTP ${response.status})`)
   const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), suggestedName)
-  say(saved ? `已导出 ${saved}` : '已取消导出', 'info')
+  say(saved ? t(`已导出 ${saved}`, `Exported ${saved}`) : t('已取消导出', 'Export cancelled'), 'info')
 }
 
 // The editor's "Download as" (its File menu) has the engine make the file and then save it the way a
@@ -223,7 +234,7 @@ function takeOverDownloads() {
     // ".../output.docx/<title>.docx": the format is the extension of the file the service made.
     const extension = new URL(url, location.href).pathname.match(/\.([a-z0-9]+)\/?$/i)
     const name = withExtension(docPayload.title, extension ? extension[1] : 'bin')
-    saveDownload(url, name).catch((error) => say(`导出失败：${error.message}`))
+    saveDownload(url, name).catch((error) => say(errorText(t('导出失败', 'Export failed'), error)))
   }
   // The engine defines that function in a script it loads later (sdk-all.js), by plain assignment.
   // So it is not replaced here — it is made a property that reads as this app's function whatever is
@@ -483,12 +494,15 @@ function noticeInAbout(attempt = 0) {
       label.textContent = text
       return put(label, className)
     }
-    line('asc-about-desc-name', '为 Dopame OS 修改的版本')
-    line('asc-about-desc', `修改于 ${MODIFIED_ON}：本版本为适配 Dopame OS 做了修改，基于 Ascensio System SIA 开发的 ONLYOFFICE Docs 10.0.0。`)
-    line('asc-about-desc', '许可证：GNU Affero General Public License v3 及其附加条款')
+    line('asc-about-desc-name', t('为 Dopame OS 修改的版本', 'Modified version for Dopame OS'))
+    line('asc-about-desc', t(
+      `修改于 ${MODIFIED_ON}：本版本为适配 Dopame OS 做了修改，基于 Ascensio System SIA 开发的 ONLYOFFICE Docs 10.0.0。`,
+      `Modified on ${MODIFIED_ON}: this version was modified for Dopame OS. It is based on ONLYOFFICE Docs 10.0.0 by Ascensio System SIA.`,
+    ))
+    line('asc-about-desc', t('许可证：GNU Affero General Public License v3 及其附加条款', 'Licence: GNU Affero General Public License v3 with additional terms'))
     const link = document.createElement('a')
     link.href = '/license.txt'
-    link.textContent = '许可证全文'
+    link.textContent = t('许可证全文', 'Full licence text')
     put(link, '')
     const full = document.createElement('pre')
     full.hidden = true
@@ -499,7 +513,7 @@ function noticeInAbout(attempt = 0) {
       event.preventDefault()
       if (!full.textContent) {
         const response = await fetch('/license.txt')
-        full.textContent = response.ok ? await response.text() : `读取许可证失败（HTTP ${response.status}）`
+        full.textContent = response.ok ? await response.text() : `${t('读取许可证失败', 'The licence could not be read')} (HTTP ${response.status})`
       }
       full.hidden = !full.hidden
     })
@@ -584,14 +598,14 @@ function onMessage(event) {
     case 'onDownloadAs':
       // What the integrator asked for (the "downloadAs" command to the editor) comes back this way.
       saveDownload(msg.data.url, withExtension(docPayload.title, msg.data.fileType)).catch((error) =>
-        say(`导出失败：${error.message === undefined ? error : error.message}`),
+        say(errorText(t('导出失败', 'Export failed'), error)),
       )
       break
     case 'onRequestEditRights':
-      tellEditor('applyEditRights', { allowed: false, message: '这个应用里不能切换编辑权限' })
+      tellEditor('applyEditRights', { allowed: false, message: t('这个应用里不能切换编辑权限', 'Editing permissions cannot be changed in this app') })
       break
     case 'onError':
-      say(`编辑器出错：${msg.data && (msg.data.description || msg.data.eventName || '')}`)
+      say(errorText(t('编辑器出错', 'The editor reported an error'), msg.data && (msg.data.description || msg.data.eventName || '')))
       break
     case 'onRequestUsers': {
       // The editors ask about editors by their id — the one who selected text, wrote a comment — and
@@ -614,7 +628,7 @@ function onMessage(event) {
     case 'onRequestCompareFile':
     case 'onRequestSharingSettings':
       // Nothing asks for these (the flags above are off); an answer keeps the editor from waiting.
-      tellEditor('showMessage', { msg: '这个功能在这个应用里不可用' })
+      tellEditor('showMessage', { msg: t('这个功能在这个应用里不可用', 'This feature is not available in this app') })
       break
     default:
       break
@@ -657,7 +671,7 @@ async function answerEditorSaveRequest(request) {
       // proof of a completed file: the backend waits for the save report before it exports the bytes.
       const deadline = Date.now() + 15000
       while (editorHasChanges() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
-      if (editorHasChanges()) throw new Error('编辑器还没有把修改提交到文档服务')
+      if (editorHasChanges()) throw new Error(t('编辑器还没有把修改提交到文档服务', 'The editor has not handed its changes to the document service yet'))
     }
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught)
@@ -670,7 +684,7 @@ async function answerEditorSaveRequest(request) {
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
   } catch (caught) {
-    say(`导出所需的保存请求未能确认：${caught instanceof Error ? caught.message : caught}`)
+    say(errorText(t('导出前的保存没有确认成功', 'The save before the export was not confirmed'), caught))
   }
 }
 
@@ -682,7 +696,7 @@ function editorHasChanges() {
 async function saveForLeaving() {
   const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/save`, { method: 'POST' })
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.error || `保存请求失败（HTTP ${response.status}）`)
+  if (!response.ok) throw new Error(body.error || `${t('保存请求失败', 'The save request failed')} (HTTP ${response.status})`)
 }
 
 async function leaveThen(after) {
@@ -691,24 +705,24 @@ async function leaveThen(after) {
     after()
     return
   }
-  say('正在保存…', 'info')
+  say(t('正在保存…', 'Saving…'), 'info')
   afterSave = after
   const deadline = Date.now() + 35000
   try {
     // The backend's response follows the completed save generation, not just the editor's modified flag.
     // If more was typed while that save was running, flush it too before leaving the window.
     do {
-      if (Date.now() >= deadline) throw new Error('等待文档保存超时')
+      if (Date.now() >= deadline) throw new Error(t('等待文档保存超时', 'Timed out waiting for the document to be saved'))
       await saveForLeaving()
     } while (editorHasChanges() && Date.now() < deadline)
-    if (editorHasChanges()) throw new Error('编辑器还有未提交的修改')
+    if (editorHasChanges()) throw new Error(t('编辑器还有没有保存的修改', 'The editor still has changes that were not saved'))
     dirty = false
     const done = afterSave
     afterSave = null
     done()
   } catch (error) {
     afterSave = null
-    say(`保存失败：${error instanceof Error ? error.message : error}`)
+    say(errorText(t('保存失败', 'Saving failed'), error))
   }
 }
 
@@ -727,7 +741,7 @@ onLaterRequests(async (request) => {
   try {
     doc = await documentOf(request)
   } catch (error) {
-    say(`导入失败：${error.message}`)
+    say(errorText(t('导入失败', 'Import failed'), error))
   }
   if (!doc) return
   try {
@@ -780,12 +794,27 @@ self.on('state', ({ state }) => {
 
 async function main() {
   if (!documentId) {
-    say('没有指定要打开的文档。')
+    say(t('没有指定要打开的文档。', 'No document was given to open.'))
     return
   }
   console.log('[boot] start', documentId, location.href)
   window.addEventListener('pagehide', () => console.log('[boot] pagehide', location.href))
   window.addEventListener('message', onMessage)
+  // The editor's own scripts (public/edit/modules.js) say so when one of them could not be had.
+  window.addEventListener('editor-scripts-failed', (event) => {
+    const url = String((event.detail && event.detail.url) || '')
+    const file = url.replace(/^.*\/(?:web-apps|sdkjs)\//, '')
+    say(t(`编辑器加载失败：没有收到 ${file}。请关闭窗口后重新打开。`, `The editor could not be loaded: ${file} was not received. Close this window and open the document again.`))
+  })
+  // While the editor's own scripts are coming the page shows nothing but its loading picture. Said so
+  // when that takes long, and when nothing came of it: the window is not left waiting without a word.
+  const loadingStuck = () => Boolean(window.__editorScripts && window.__editorScripts.failed)
+  window.setTimeout(() => {
+    if (!editorReady && !loadingStuck()) say(t('编辑器还在加载，请稍候…', 'The editor is still loading…'), 'info')
+  }, 15000)
+  window.setTimeout(() => {
+    if (!editorReady && !loadingStuck()) say(t('编辑器加载超时，请关闭窗口后重新打开。', 'The editor took too long to load. Close this window and open the document again.'))
+  }, 150000)
   // Where this window goes on from the document, it names the system's language (editor-url.js).
   askForSystemLanguage()
   // The editor may have posted messages while this script was still loading: the page kept them
@@ -799,7 +828,7 @@ async function main() {
     holder = loaded.holder
     openInEditor()
   } catch (error) {
-    say(`无法打开文档：${error.message}`)
+    say(errorText(t('无法打开文档', 'The document could not be opened'), error))
   }
 }
 
