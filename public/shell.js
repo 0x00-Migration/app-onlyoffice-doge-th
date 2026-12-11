@@ -364,10 +364,14 @@ async function refresh() {
   render()
   // A count must not go stale when a document is made behind the list's back (an action of the assistant,
   // a file brought in from elsewhere). Only a count is replaced; what an operation said stays.
-  if (T.countPattern.test(status.textContent)) say(T.count(documents.length))
-  else if (T.filteredPattern.test(status.textContent)) {
-    say(T.filtered(documents.filter(matches).length, documents.length))
-  }
+  if (T.countPattern.test(status.textContent)) say(countNote())
+  else if (T.filteredPattern.test(status.textContent)) say(countNote())
+}
+
+// How many documents there are: as a selection while something is searched for, as the plain count
+// once the search box is empty again (the list is then the whole of it).
+function countNote() {
+  return search.value ? T.filtered(documents.filter(matches).length, documents.length) : T.count(documents.length)
 }
 
 let showingList = false
@@ -672,7 +676,7 @@ search.addEventListener('input', () => {
   if (!T) return
   render()
   clearTimeout(searchNote)
-  searchNote = setTimeout(() => say(T.filtered(documents.filter(matches).length, documents.length)), SEARCH_NOTE_MS)
+  searchNote = setTimeout(() => say(countNote()), SEARCH_NOTE_MS)
 })
 
 // The licence of ONLYOFFICE Docs, of which this app is a modified version: its full text on request.

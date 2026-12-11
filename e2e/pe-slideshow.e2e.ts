@@ -7,6 +7,8 @@ import { expect, Png, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
 import { clickAt, clickElement, editorReady, openList, pause, pressKeys, savedFile, toolbarIconButton } from './helpers.ts'
 import { slideRect } from './slide-geometry.ts'
+// The words of the menus and of the dialog it drives are the Chinese editor's: it runs where the run is Chinese.
+import { zhTest } from './helpers.ts'
 
 const statusbarCaret = "document.querySelector('#slot-status-btn-preview button.dropdown-toggle')"
 const toolbarCaret = `(() => { const btn = ${toolbarIconButton('btn-preview')}; if (!btn) return null; const caret = btn.parentElement.querySelector('button.dropdown-toggle, .btn-dropdown'); return caret || null })()`
@@ -41,7 +43,7 @@ async function typeTitle(editor: any, text: string): Promise<void> {
   await pause(250)
 }
 
-test('the slideshow plays from the current slide and the presenter entry is gone', async ({ app, acde, home }) => {
+zhTest('the slideshow plays from the current slide and the presenter entry is gone', async ({ app, acde, home }) => {
   mkdirSync(`${home}/shots`, { recursive: true })
   const win = await openList(acde, app)
   await win.locator('#new-pptx').click()
@@ -98,7 +100,7 @@ test('the slideshow plays from the current slide and the presenter entry is gone
   expect(await editor.evaluate(`(() => { const t = [...document.querySelectorAll('#toolbar .tabs .ribtab')].some((e) => e.getBoundingClientRect().width > 0); return t })()`), 'the toolbar is back after the show').toBe(true)
 }, { timeout: 300_000 })
 
-test('notes and footer typed under the slide survive save and reopen', async ({ app, acde, home }) => {
+zhTest('notes and footer typed under the slide survive save and reopen', async ({ app, acde, home }) => {
   const win = await openList(acde, app)
   await win.locator('#new-pptx').click()
   await expect(win.locator('#status')).toHaveText('已新建 新演示文稿.pptx', { timeout: 30_000 })
