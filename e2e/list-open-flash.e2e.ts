@@ -2,16 +2,16 @@
 // from the moment the window appears until its editor has the document, the list's table and toolbar
 // are never on show in it.
 import { expect, test } from 'acdev/test'
-import { documentId, editorReady, openList, pause } from './helpers.ts'
+import { CREATED, documentId, editorReady, NEW_DOC, openList, OPEN, pause } from './helpers.ts'
 
 test('a window opened for a document never shows the list', async ({ acde, home }) => {
   const list = await openList(acde)
   await list.locator('#new-docx').click()
-  await expect(list.locator('#status')).toHaveText('已新建 新文档.docx')
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_DOC}`)
   const id = await documentId(list, '新文档.docx')
 
   const before = new Set((await acde.windows()).map((window) => window.id))
-  await list.locator('button[aria-label="打开 新文档.docx"]').click()
+  await list.locator(`button[aria-label="${OPEN} ${NEW_DOC}"]`).click()
 
   // From the moment the new window exists, look into it as often as the runtime allows and keep what
   // its page was showing: the list may never be one of them.
@@ -73,7 +73,7 @@ test('a window opened for a document never shows the list', async ({ acde, home 
   // the loop: the list itself was what the window showed for its first half a second.)
   console.log(`[flash] states seen: ${seen.slice(0, 20).join(',') || 'none'}; placeholder seen: ${openingSeen}, awaiting seen: ${awaitingSeen}`)
   await editorReady(editor)
-  expect(await editor.evaluate('document.title')).toContain('新文档.docx')
+  expect(await editor.evaluate('document.title')).toContain(NEW_DOC)
   // The plain list window still paints its first rows without a round trip lost: it is still the list.
   await expect(list.locator('#document-rows tr[data-id]')).toHaveCount(1)
 }, { timeout: 300_000 })

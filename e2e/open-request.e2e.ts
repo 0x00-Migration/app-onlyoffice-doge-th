@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'acdev/test'
-import { editorReady, openList, pause } from './helpers.ts'
+import { editorReady, openList, openedInNewWindow, pause } from './helpers.ts'
 
 async function windowWithTitle(acde: any, before: Set<number>, title: string): Promise<any> {
   for (let i = 0; i < 240; i++) {
@@ -45,7 +45,7 @@ test('a file the OS asks the app to open is imported and shown, and joins the li
   const editor = await windowWithTitle(acde, before, '双击打开.docx')
   expect(await editor.evaluate('document.title')).toContain('双击打开.docx')
   // The list knows the document: it was imported into the store, and the count stays true.
-  await expect(list.locator('#status')).toHaveText('已在新窗口打开 双击打开.docx', { timeout: 30_000 })
+  await expect(list.locator('#status')).toHaveText(openedInNewWindow('双击打开.docx'), { timeout: 30_000 })
   await expect
     .poll(() => list.evaluate<boolean>(`[...document.querySelectorAll('td.name')].some((cell) => cell.textContent === '双击打开.docx')`), { timeout: 30_000 })
     .toBe(true)

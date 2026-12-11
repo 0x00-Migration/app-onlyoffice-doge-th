@@ -42,6 +42,8 @@ export const OPEN = zhRun ? '打开' : 'Open'
 export const RENAME = zhRun ? '重命名' : 'Rename'
 export const EXPORT_TO = zhRun ? '导出到本机' : 'Export'
 export const DELETE = zhRun ? '删除' : 'Delete'
+/** What the list says after it opened the window of `title`. */
+export const openedInNewWindow = (title: string) => (zhRun ? `已在新窗口打开 ${title}` : `Opened ${title} in a new window`)
 
 // A default title written into a test in the days when the list was Chinese-only maps to the name the
 // backend gives the new document in the run's language; any other title is the name, in either language.

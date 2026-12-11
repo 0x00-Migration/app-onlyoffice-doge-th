@@ -16,8 +16,9 @@
 # - The upstream server source is copied as-is except for a fixed deny-list
 #   (node_modules, lockfiles, .git, tests, docs) pruned at any depth.
 # - Four content modifications are made, each recorded as a git-apply-able unified patch:
-#   four script lines in the three editor index.html files (the app's integration script and the
-#   ordered loading of the editor's own scripts), one
+#   five lines in the three editor index.html files (the script that keeps the editor's early
+#   messages, the compatibility script, the ordered loading of the editor's own scripts, the
+#   compatibility stylesheet and the app's integration script), one
 #   line of the document service's sources (where it loads axios from a folder this app does
 #   not have), the version the document service reports (a placeholder in the sources), and
 #   the cell editor's insertion of a non-BMP character.

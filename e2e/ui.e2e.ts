@@ -63,7 +63,7 @@ test('the document editor responds to the pointer across tabs, dialogs and the s
   // About carries the modification notice required by ONLYOFFICE's additional licence terms.
   await clickElement(editor, "document.getElementById('left-btn-about')")
   await pause(500)
-  expect(await editor.evaluate("document.getElementById('app-notice')?.textContent.includes('为 Dopame OS 修改的版本')")).toBe(true)
+  expect(await editor.evaluate("document.getElementById('app-notice')?.textContent")).toMatch(/为 Dopame OS 修改的版本|Modified version for Dopame OS/)
   expect(await hitProblems(editor, "document.querySelector('#left-menu')"), 'about').toEqual([])
 }, { timeout: 240_000 })
 
