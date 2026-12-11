@@ -89,6 +89,8 @@ jobs:
               e2e/open-request.e2e.ts
               e2e/de-downloads.e2e.ts
               e2e/de-review-tab.e2e.ts
+              e2e/de-clipboard.e2e.ts
+              e2e/pe-clipboard.e2e.ts
               e2e/sse-clipboard.e2e.ts
               e2e/sse-styles-strip.e2e.ts
               e2e/sse-hidden-header.e2e.ts

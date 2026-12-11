@@ -318,6 +318,105 @@ function hideUnavailableComparison() {
   }
 }
 
+// The document and presentation editors copy, cut and paste through this bridge. Their engines ride
+// on the page's own copy and paste events (document.execCommand), which this runtime does not perform:
+// a chord copy filled only the engine's own buffer, every paste landed nothing, and a copy or a paste
+// from the context menu or the toolbar, whose call into the engine answers false, brought up upstream's
+// warning dialog. The bridge takes over the engines' three entry points, which is where the chords,
+// the context menu and the toolbar all arrive. A copy or a cut is left to the engine (its own buffer
+// keeps the formatting of a paste inside the editor) and the selected text is put on the system
+// clipboard; a paste of what this editor copied last goes through the engine's own paste, other text
+// is handed to the engine as one of its pastes (asc_PasteHtmlAsText, which pastes first and throws
+// only in a later callback path, hence the catch). Each answers true: upstream takes a falsy answer for
+// "the page cannot do it" and shows its warning dialog.
+let clipboardBridgeCopied = ''
+
+const paragraphsOf = (text) =>
+  text
+    .split(/\r\n|\r|\n/)
+    .filter((row) => row !== '')
+    .map((row) => '<p>' + row + '</p>')
+    .join('')
+
+function bridgeEditorClipboard(api) {
+  if (!api || api.__clipboardBridged || typeof api.Paste !== 'function') return
+  api.__clipboardBridged = true
+  const own = { copy: api.Copy, cut: api.Cut, paste: api.Paste }
+  const selected = () => (typeof api.asc_GetSelectedText === 'function' ? api.asc_GetSelectedText() || '' : '')
+  const copied = (text) => {
+    clipboardBridgeCopied = text
+    if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
+      const data = { 'text/plain': new Blob([text], { type: 'text/plain' }) }
+      data['text/html'] = new Blob([paragraphsOf(text)], { type: 'text/html' })
+      navigator.clipboard.write([new ClipboardItem(data)]).catch(() => navigator.clipboard.writeText(text).catch(() => {}))
+    } else {
+      navigator.clipboard.writeText(text).catch(() => {})
+    }
+  }
+  api.Copy = function (...args) {
+    const text = selected()
+    own.copy.apply(api, args)
+    if (text) copied(text)
+    return true
+  }
+  api.Cut = function (...args) {
+    const text = selected()
+    own.cut.apply(api, args)
+    if (text) copied(text)
+    return true
+  }
+  api.Paste = function (...args) {
+    navigator.clipboard
+      .readText()
+      .then((text) => {
+        if (!text || text === clipboardBridgeCopied) {
+          own.paste.apply(api, args)
+          return
+        }
+        try {
+          api.asc_PasteHtmlAsText(paragraphsOf(text), text, () => {})
+        } catch {
+          // The paste has landed; only a follow-up callback path of the engine throws here.
+        }
+      })
+      .catch(() => own.paste.apply(api, args))
+    return true
+  }
+}
+
+function bridgeEditorChords() {
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      const key = (event.key || '').toLowerCase()
+      if (key !== 'c' && key !== 'v' && key !== 'x') return
+      const api = window.Asc && window.Asc.editor
+      if (!api || !api.__clipboardBridged) return
+      // A field of the page (a dialog's, the find panel's) keeps the ordinary meaning of the chords.
+      const active = document.activeElement
+      if (active && active.id !== 'area_id' && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (key === 'v') api.Paste()
+      else if (key === 'c') api.Copy()
+      else api.Cut()
+    },
+    true,
+  )
+}
+
+// Entry points kept apart by name: the same file also carries the other editors' takeovers.
+function fixDocumentClipboard() {
+  bridgeEditorClipboard(window.Asc && window.Asc.editor)
+  bridgeEditorChords()
+}
+
+function fixPresentationClipboard() {
+  bridgeEditorClipboard(window.Asc && window.Asc.editor)
+  bridgeEditorChords()
+}
+
 // From the moment the document is open, this runtime draws some of the icons that were on screen before
 // that (those of the menu on the left) as black squares. Taking the picture from every icon for a moment
 // and giving it back has them drawn properly; icons that appear later are drawn properly from the start.
@@ -787,6 +886,8 @@ function onMessage(event) {
         hidePresenterViewItem()
         watchFullScreenExit()
       }
+      if (location.pathname.includes('/documenteditor/')) fixDocumentClipboard()
+      if (location.pathname.includes('/presentationeditor/')) fixPresentationClipboard()
       break
     case 'asc_onZoomChange':
       if (msg.data && typeof msg.data.percent === 'number') zoomPercent = msg.data.percent
