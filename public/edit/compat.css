@@ -154,3 +154,12 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
+
+/* The spreadsheet's cell styles combo (slot-field-styles) keeps its gallery menu laid out while it is
+ * closed on this runtime: its tiles then cover the toolbar, the formula bar and the sheet invisibly
+ * and take the clicks meant for what is drawn there. Upstream shows the menu only under its .open
+ * group; keep it strictly closed until the strip's own button opens it. */
+.toolbar #slot-field-styles .combo-cell-styles .btn-group:not(.open) > .dropdown-menu,
+.toolbar #slot-field-styles .combo-cell-styles:not(.open) > .dropdown-menu {
+  display: none !important;
+}

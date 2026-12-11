@@ -390,6 +390,103 @@ function watchGridRepaints() {
   )
 }
 
+// The spreadsheet's Ctrl+C, Ctrl+X and Ctrl+V never carried anything on this runtime: the engine
+// copies and pastes with document.execCommand("copy"/"paste"), which the page cannot perform here, so
+// a copy filled only the engine's own buffer and every paste was lost outright (asc_Paste answered
+// false and showed the engine's safety tip instead). All three chords are bridged from the page, where
+// both halves work: after the engine has copied or cut (its own buffer, AscCommon.IG.fja, then holds
+// the copied cells), their text is handed to the system clipboard; on a paste, the clipboard's text is
+// handed to the engine as one of its own pastes (asc_PasteHtmlAsText), as a table of values. A cut
+// copies first and then marks the engine's cut, as before; the copied cells are not emptied by the
+// paste here. The cell editor keeps the engine's own handling (the chords there act on the text being
+// typed).
+function fixSpreadsheetClipboard() {
+  const engineCopyText = (engine) => {
+    const entry = engine && engine.fja && engine.fja.find((item) => Number(item.type) === 1)
+    return entry ? String(entry.data) : ''
+  }
+  const engineCopyHtml = (engine) => {
+    const entry = engine && engine.fja && engine.fja.find((item) => Number(item.type) === 2)
+    return entry ? String(entry.data) : ''
+  }
+  const textAsTable = (text) =>
+    '<table><tbody>' +
+    text
+      .split(/\r\n|\r|\n/)
+      .filter((row) => row !== '')
+      .map((row) => '<tr>' + row.split('\t').map((cell) => '<td>' + cell + '</td>').join('') + '</tr>')
+      .join('') +
+    '</tbody></table>'
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      const key = (event.key || '').toLowerCase()
+      if (key !== 'c' && key !== 'v' && key !== 'x') return
+      const api = window.Asc && window.Asc.editor
+      if (!api || api.isCellEdited || typeof api.asc_PasteHtmlAsText !== 'function') return
+      const active = document.activeElement
+      if (active && active.id !== 'area_id' && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return
+      const engine = window.AscCommon && AscCommon.IG
+      if (!engine) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (key === 'v') {
+        navigator.clipboard
+          .readText()
+          .then((text) => {
+            if (!text) return
+            // The paste itself lands the cells; on this runtime the engine's paste path then trips
+            // over its own completion slot (an uncaught TypeError that surfaces as the "使用文档时出
+            // 错" dialog), so the call is guarded and the slot is cleared after it.
+            try {
+              api.asc_PasteHtmlAsText(textAsTable(text), text)
+            } catch {
+              // the cells are in; nothing else to do here
+            }
+            setTimeout(() => {
+              try {
+                if (window.AscCommonExcel && AscCommonExcel.hs && AscCommonExcel.hs.Lr) AscCommonExcel.hs.Lr.cB = null
+              } catch {
+                // the engine may have been replaced under us; nothing to clear then
+              }
+            }, 0)
+          })
+          .catch(() => {})
+        return
+      }
+      api.asc_Copy()
+      setTimeout(() => {
+        const text = engineCopyText(engine)
+        if (!text) return
+        const html = engineCopyHtml(engine)
+        if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
+          const data = { 'text/plain': new Blob([text], { type: 'text/plain' }) }
+          if (html) data['text/html'] = new Blob([html], { type: 'text/html' })
+          navigator.clipboard.write([new ClipboardItem(data)]).catch(() => navigator.clipboard.writeText(text).catch(() => {}))
+        } else {
+          navigator.clipboard.writeText(text).catch(() => {})
+        }
+        if (key === 'x') api.asc_Cut()
+      }, 150)
+    },
+    true,
+  )
+}
+
+// The cell styles gallery of the spreadsheet's toolbar is found laid out open when the editor loads:
+// its tiles cover the toolbar, the formula bar and the sheet, where they take the clicks meant for
+// what is drawn there, until some later layout step closes it. Close it right away, the way closing
+// it leaves it; the strip's own button opens it again.
+function closeCellStylesGallery(attempt = 0) {
+  const open = document.querySelector('#slot-field-styles .combo-cell-styles .btn-group.open')
+  if (open) {
+    open.classList.remove('open')
+    return
+  }
+  if (attempt < 10) setTimeout(() => closeCellStylesGallery(attempt + 1), 500)
+}
+
 // When the current slide changes — a thumbnail pick, adding, duplicating or deleting a slide, undo or
 // redo of those, a zoom — the editor draws the slide vertically centred. Once the user has zoomed in
 // past the fit zoom this app asks for on open, the slide is taller than the view and the centred
@@ -564,7 +661,11 @@ function onMessage(event) {
       watchToolbarTabs()
       noticeInAbout()
       void watchEditorSaveRequests()
-      if (location.pathname.includes('/spreadsheeteditor/')) watchGridRepaints()
+      if (location.pathname.includes('/spreadsheeteditor/')) {
+        fixSpreadsheetClipboard()
+        closeCellStylesGallery()
+        watchGridRepaints()
+      }
       if (location.pathname.includes('/presentationeditor/')) {
         // The configured zoom of 100 % is taller than these windows, and the editor then frames the
         // slide so that its top — the title placeholder — is off the view, on open and after every
