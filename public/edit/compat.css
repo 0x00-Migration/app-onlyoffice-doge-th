@@ -116,6 +116,13 @@
 .toolbar .group.small.padding-right-10 > :first-child {
   margin-left: 0 !important;
 }
+/* An auto-width gallery (the chart, table and pivot style galleries) is placed by its group, not by the
+ * flow: the margin above moves it 10px to the right, its expand button reaches into the next group, and
+ * a click on that button lands on the group beside it. In a browser the gallery starts at the group's
+ * left edge, and so it does here. */
+.toolbar .group.small > .combo-dataview.auto-width {
+  margin-left: 0 !important;
+}
 .toolbar .more-container[data-tab='plugins'] div .group:first-child > :first-child,
 .toolbar .more-container[data-tab='plugins'] div .separator:first-child + .group > :first-child {
   margin-left: 0 !important;

@@ -4,7 +4,7 @@ This application is a modified version of ONLYOFFICE Docs (DocumentServer) 10.0.
 (https://github.com/ONLYOFFICE/DocumentServer, tag v10.0.0; package version 10.0.0-169),
 developed by Ascensio System SIA (https://www.onlyoffice.com/).
 
-Modifications, made for Dopame OS between 2026-12-06 and 2026-12-12 (GitHub: doge-th, with AI
+Modifications, made for Dopame OS between 2026-12-06 and 2026-12-13 (GitHub: doge-th, with AI
 assistance — see README, "AI tools"):
 
  - The document service runs inside the application's backend instead of a server of its own,
@@ -38,7 +38,10 @@ assistance — see README, "AI tools"):
    this runtime lays them out taller than their content, which put the tab's controls below the toolbar
    box, clipped and unclickable. The button beside a selected chart that adds and removes the chart's
    elements is as wide as its icon: this runtime stretched it to a blank strip of almost 300 px (a
-   rule gives it the full width of a group whose width a browser takes from its content). The
+   rule gives it the full width of a group whose width a browser takes from its content). An auto-width
+   gallery (the chart, table and pivot style galleries) starts at the left edge of its toolbar group, as in a
+   browser: the margin rule for the first child of a group moved it 10px to the right here, so that its
+   expand button reached into the next group and a click on it landed there. The
    spreadsheet's cell styles gallery is shown only while it is open:
    this runtime lays it out open while it is closed, and its invisible tiles took the clicks meant for
    what was drawn below. The presentation editor opens at its fit-to-page zoom rather than
@@ -47,7 +50,14 @@ assistance — see README, "AI tools"):
    the window again when it has stopped producing frames (public/edit/boot.js; e2e/pe-repaint.e2e.ts
    asserts the painted pixels). The same one-pixel nudge follows spreadsheet scrolling (wheel,
    PageDown/PageUp, scrollbar drags), so the painted row numbers match the rows again
-   (public/edit/boot.js).
+   (public/edit/boot.js). A scroll made any other way — a key, the name box, typing past the edge of the view —
+   is told from the row numbers and the column letters of the sheet, which it always moves: once the engine
+   has stopped drawing they are compared with what they were, and when many have moved the sheet is repainted
+   whole. The editor's area is made a pixel narrower and the engine is asked to resize to it, then given its
+   width back and asked again, both in one turn of the page's script, so that nothing of it is seen; it is
+   done again as the engine's later drawing ends (public/edit/boot.js; the header's letters after such a
+   scroll are asserted to be those of open in e2e/sse-scroll.e2e.ts). After a repaint the sheet's canvases are drawn onto
+   themselves, which leaves them as they are and makes this runtime show them as they are.
  - The spreadsheet's copy, cut and paste are taken over where the key chords, the context menu and
    the toolbar all arrive (public/edit/spreadsheet-clipboard.js): upstream relies on clipboard events
    of the document that this runtime does not deliver, so the chords carried nothing, and the context
@@ -149,7 +159,8 @@ assistance — see README, "AI tools"):
    speed, the clipboard chords of all three editors and the hidden headers' menu, the images that
    the 下载为 of all three editors makes, the document editor's HTML page and the presentation
    editor's answer for a video and an animation, a chart's data in a document and a presentation and
-   a chart in a spreadsheet, the slideshow,
+   a chart in a spreadsheet, the whole gallery of the chart's styles in all three editors, the column
+   letters of a sheet after its view was scrolled, the slideshow,
    text imports, the list in both languages, a click into a
    dialog's text field, a document arriving
    by an open-file request, and the Manager's list/read actions; tools/store-race.test.ts and tools/window-notes.test.ts cover the

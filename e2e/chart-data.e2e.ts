@@ -95,6 +95,24 @@ async function typeCell(window: any, name: string, text: string): Promise<void> 
   await pause(600)
 }
 
+/** The gallery of the chart's styles shows a few of them. Its "more" button, pressed where it is drawn, opens
+ * the whole gallery, with every style where a click gets it. (The button lay outside its group, and the press
+ * landed on the group beside it: see the note on auto-width galleries in compat.css.) */
+async function expectGalleryOpens(editor: any): Promise<void> {
+  const slot = '#slot-field-chart-styles'
+  const more = `[...document.querySelectorAll('${slot} .button button, ${slot} button.open-menu')].filter((b) => b.getBoundingClientRect().width > 0)[0]`
+  const pressed = await editor.evaluate<any>(`(() => { const b = ${more}; const group = b && b.closest('.group'); if (!b || !group) return null; const r = b.getBoundingClientRect(), g = group.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.right, groupRight: g.right } })()`)
+  expect(pressed, 'the chart styles gallery has its more button').not.toBeNull()
+  expect(pressed.right, 'the more button lies within its group').toBeLessThanOrEqual(pressed.groupRight)
+  await clickAt(editor, pressed.x, pressed.y)
+  const stylesUnderAClick = `(() => { const menu = document.querySelector('${slot} .dropdown-menu'); if (!menu || getComputedStyle(menu).display === 'none') return 0; return [...menu.querySelectorAll('.dataview .item')].filter((e) => { const r = e.getBoundingClientRect(); if (r.width === 0) return false; const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return Boolean(hit && menu.contains(hit)) }).length })()`
+  await expect.poll(() => editor.evaluate(stylesUnderAClick), { timeout: 10_000, message: 'the whole gallery of the chart styles comes up under a click' }).toBeGreaterThan(8)
+  await pressKeys(editor, 'escape')
+  await expect
+    .poll(() => editor.evaluate(`(() => { const menu = document.querySelector('${slot} .dropdown-menu'); return !menu || getComputedStyle(menu).display === 'none' })()`), { timeout: 10_000, message: 'the gallery closes on Escape' })
+    .toBe(true)
+}
+
 /** The chart's own workbook inside a saved document or presentation: its numeric cells as "B2=500". */
 function embeddedCells(file: string, folder: 'word' | 'ppt'): string[] {
   const files = zipFiles(new Uint8Array(readFileSync(file)))
@@ -167,6 +185,11 @@ test('a chart in a document: its data opens in a spreadsheet window, a change th
   expect(elementButton.w, 'the chart element button is compact').toBeLessThan(70)
   expect(elementButton.h).toBeLessThan(40)
   expect(await doc.evaluate(DIALOGS)).toEqual([])
+
+  // The gallery of the chart's styles: its more button opens the whole gallery.
+  await clickElement(doc, CHART_TAB)
+  await expectGalleryOpens(doc)
+  expect(await doc.evaluate(CHART_ELEMENT_BUTTON), 'the chart is still selected').not.toBeNull()
 
   // The document takes more text after the chart: its keys are the document's again.
   await doc.focus()
@@ -282,6 +305,7 @@ test('a chart in a presentation: its data opens in a spreadsheet window and a ch
   const again = await openExisting(acde, list, NEW_SLIDES)
   await clickAt(again, 640, 400)
   await clickElement(again, CHART_TAB)
+  await expectGalleryOpens(again)
   const beforeFixed = new Set((await acde.windows()).map((window) => window.id))
   await clickElement(again, EDIT_CHART)
   const fixed = await chartDataWindow(acde, beforeFixed)
@@ -311,6 +335,9 @@ test('a chart in a spreadsheet is a drawing of the selected cells: nothing else 
   // Nothing comes up for it: the chart takes its data from the sheet.
   expect((await acde.windows()).map((window) => window.id).filter((windowId) => !windowsBefore.has(windowId))).toEqual([])
   expect(await sheet.evaluate(DIALOGS)).toEqual([])
+  // The gallery of the chart's styles here too.
+  await clickElement(sheet, `[...document.querySelectorAll('#toolbar .tabs a')].filter((a) => a.getBoundingClientRect().width > 0).find((a) => a.textContent.trim() === ${JSON.stringify(ZH_RUN ? '图表设计' : 'Chart design')})`)
+  await expectGalleryOpens(sheet)
   await pressKeys(sheet, 'ctrl+s')
   const file = savedFile(home, id, 'xlsx')
   await expect

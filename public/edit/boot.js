@@ -606,12 +606,58 @@ function watchToolbarTabs() {
 // are fine, but the toolbar, the thumbnails and the slide are no longer drawn. Resizing the window by one
 // pixel and back is what makes it paint again — a relayout, and no change to the document.
 let repaintNudgeAt = 0
+/** Whether the window was nudged; it is not nudged again within a moment of the last one. */
 function nudgeWindowForRepaint() {
-  if (Date.now() - repaintNudgeAt < 1500) return
+  if (Date.now() - repaintNudgeAt < 1500) return false
   repaintNudgeAt = Date.now()
   const width = innerWidth
   self.setBounds({ width: width - 1 })
   setTimeout(() => self.setBounds({ width }), 60)
+  // The window shows the repainted sheet as it is a moment after the resize is over (see flushGridCanvases).
+  setTimeout(flushGridCanvases, 500)
+  return true
+}
+
+// This runtime can keep showing part of what a canvas held before the engine drew it again: after the view
+// was scrolled back, a strip at the edge of the sheet went on showing the columns that had been there,
+// although the canvas no longer had them. A canvas drawn onto itself is not changed by it, and the runtime
+// then shows it as it is. Only the sheet's canvases are drawn again this way; the presentation's large
+// canvases are left alone (see watchSlides for what those need).
+// The sheet repainted whole, without the window being resized: the editor's area is made a pixel narrower
+// and the engine is asked to resize to it, which gives its canvases another size — and a canvas of another
+// size is drawn from nothing, with no part of the old view left in it — and then it is given its width back
+// and asked again. Both steps are made in one turn of the page's script, so nothing of it is seen. The window
+// resize above cures what a scroll by the wheel leaves behind, but not everything a longer scroll does: after
+// typing past the edge of the view and coming back, a strip of the old view stayed at the edge of the sheet
+// through it. (Only the document is resized; a real resize of the window is not made.)
+let gridRepaintAt = 0
+function repaintGrid(minimumGap = 600) {
+  if (Date.now() - gridRepaintAt < minimumGap) return false
+  const api = window.Asc && window.Asc.editor
+  const area = document.getElementById('editor_sdk')
+  if (!api || typeof api.asc_Resize !== 'function' || !area) return false
+  gridRepaintAt = Date.now()
+  const width = area.style.width
+  try {
+    area.style.width = `${Math.floor(area.getBoundingClientRect().width) - 1}px`
+    api.asc_Resize()
+    area.style.width = width
+    api.asc_Resize()
+    return true
+  } catch {
+    area.style.width = width
+    return false
+  }
+}
+
+function flushGridCanvases() {
+  try {
+    for (const canvas of document.querySelectorAll('#ws-canvas-outer canvas, #ws-v-scrollbar canvas, #ws-h-scrollbar canvas')) {
+      if (canvas.width > 0 && canvas.height > 0) canvas.getContext('2d').drawImage(canvas, 0, 0)
+    }
+  } catch {
+    // Nothing can be done about it here; the sheet is drawn right and shown so by the next drawing.
+  }
 }
 
 // The presentation editor draws each slide into a canvas of its own and copies that into the view. On a screen
@@ -688,6 +734,81 @@ function watchGridRepaints() {
     },
     true,
   )
+}
+
+// The engine says nothing about a scroll of the sheet, whichever way it was asked for — a key, the name box,
+// typing on past the edge of the view, a dialog that takes the view to a cell. A scroll always moves the row
+// numbers and the column letters, and little else moves more than one of them (choosing another cell marks
+// that one). So, whenever the engine has stopped drawing, the numbers and the letters are compared with what
+// they were; when many have moved, the sheet is repainted whole (see repaintGrid). This cures a part of the
+// old view staying on the canvas: after typing past the edge of the view and coming back, the last columns in
+// view kept the letters and the contents they had before.
+function watchGridScrolls() {
+  const canvas = document.getElementById('ws-canvas')
+  const context = canvas && canvas.getContext && canvas.getContext('2d')
+  if (!context) return
+  let drawnAt = 0
+  for (const name of ['fillRect', 'drawImage', 'fillText', 'clearRect', 'putImageData']) {
+    const draw = context[name]
+    if (typeof draw === 'function') context[name] = function (...args) { drawnAt = Date.now(); return draw.apply(this, args) }
+  }
+  // The dark pixels — the writing — of the column letters and of the row numbers, so that a marked row or
+  // column, which changes the colour around its writing, does not count as a scroll.
+  const writing = () => {
+    const width = canvas.getBoundingClientRect().width
+    const scale = (width && canvas.width ? canvas.width / width : 1) || 1
+    const top = Math.min(canvas.height, Math.round(20 * scale))
+    const side = Math.min(canvas.width, Math.round(24 * scale))
+    const dark = (data) => {
+      const bits = new Uint8Array(data.length >> 2)
+      for (let at = 0, bit = 0; at < data.length; at += 4, bit++) if (data[at] + data[at + 1] + data[at + 2] < 300) bits[bit] = 1
+      return bits
+    }
+    return {
+      letters: dark(context.getImageData(0, 0, canvas.width, top).data),
+      numbers: dark(context.getImageData(0, top, side, canvas.height - top).data),
+    }
+  }
+  let before = null
+  let repaintWanted = false
+  setInterval(() => {
+    try {
+      if (repaintWanted) {
+        if (repaintGrid()) {
+          repaintWanted = false
+          before = null
+          // The engine goes on drawing for a moment after the view was moved for it — by the name box, or by a
+          // key that took the active cell past the edge of the view — and what it draws last can hold part of
+          // the old view again. So the sheet is repainted once more as that drawing comes to an end.
+          for (const delay of [500, 1200, 2500]) {
+            setTimeout(() => {
+              try {
+                if (!repaintWanted && repaintGrid(0)) before = null
+              } catch {
+                // Nothing can be done about it here.
+              }
+            }, delay)
+          }
+        }
+        return
+      }
+      if (!drawnAt || Date.now() - drawnAt < 250) return
+      drawnAt = 0
+      const now = writing()
+      if (before && before.letters.length === now.letters.length && before.numbers.length === now.numbers.length) {
+        let moved = 0
+        for (const [was, is] of [[before.letters, now.letters], [before.numbers, now.numbers]]) {
+          for (let bit = 0; bit < is.length; bit++) if (was[bit] !== is[bit]) moved++
+        }
+        // One number or letter is some fifteen pixels, and choosing another cell changes two of them at most
+        // (the number of the row that was marked and the one that is); a scroll moves all of those in view.
+        if (moved >= 150) repaintWanted = true
+      }
+      before = now
+    } catch {
+      // Nothing can be done about it here; the repaint asked for by the wheel and the keys remains.
+    }
+  }, 150)
 }
 
 // The cell styles gallery of the spreadsheet's toolbar is found laid out open when the editor loads:
@@ -1156,6 +1277,11 @@ function onMessage(event) {
         fixSpreadsheetClipboard()
         closeCellStylesGallery()
         watchGridRepaints()
+        try {
+          watchGridScrolls()
+        } catch {
+          // The view is then repainted only for the wheel, the keys and the scrollbars, as before.
+        }
       }
       if (location.pathname.includes('/presentationeditor/')) {
         // The configured zoom of 100 % is taller than these windows, and the editor then frames the
