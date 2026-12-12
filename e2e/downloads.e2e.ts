@@ -50,7 +50,9 @@ test('文档“下载为”的图片：一页的文档得到 JPG 和 PNG 本身�
   await downloadAs(acde, editor, 'jpg', zip)
   expect(kindOf(zip)).toBe('zip')
   const entries = [...zipFiles(new Uint8Array(readFileSync(zip))).keys()]
-  expect(entries).toEqual(['image1.jpg', 'image2.jpg'])
+  // Which page's image is entered first in the archive is not fixed (it is the second one first, now and
+  // then, on the Linux runtime of CI); the names are.
+  expect([...entries].sort()).toEqual(['image1.jpg', 'image2.jpg'])
   expect(await editor.evaluate('window.__picked').then((names: string[]) => names[names.length - 1]), 'an archive is named as one').toBe(ZH_RUN ? '新文档.zip' : 'New document.zip')
   expect(await editor.evaluate(MESSAGE)).toContain(ZH_RUN ? '（2 张图片）' : '(2 images)')
 
