@@ -968,31 +968,50 @@ async function closeChartWindow() {
 function chartDataInOwnWindow() {
   let tries = 0
   const install = setInterval(() => {
-    const chartEditor = window.Common && Common.Views && Common.Views.ExternalDiagramEditor
-    if (!chartEditor) {
-      // The class comes with the editor's scripts; it is there long before a chart is asked for.
-      if (++tries >= 600) clearInterval(install)
-      return
-    }
-    clearInterval(install)
-    if (chartEditor.prototype.__ownWindow) return
-    chartEditor.prototype.__ownWindow = true
-    chartEditor.prototype.show = function () {
-      // The data follows right after this call (setChartData): then the window is opened.
-      this.__chartWindowWanted = true
-    }
-    const hide = chartEditor.prototype.hide
-    chartEditor.prototype.hide = function () {
-      this.__chartWindowWanted = false
-      return hide.apply(this, arguments)
-    }
-    const setChartData = chartEditor.prototype.setChartData
-    chartEditor.prototype.setChartData = function (data) {
-      if (!this.__chartWindowWanted) return setChartData.apply(this, arguments)
-      this.__chartWindowWanted = false
-      void openChartWindow(this, data)
+    // Nothing in here may throw: an exception of this script ends the editing session (the engine
+    // reports it as its own error).
+    try {
+      const chartEditor = chartEditorView()
+      if (!chartEditor) {
+        // The view is made as the editor starts: it is there long before a chart is asked for.
+        if (++tries >= 600) clearInterval(install)
+        return
+      }
+      clearInterval(install)
+      if (chartEditor.__ownWindow) return
+      chartEditor.__ownWindow = true
+      chartEditor.show = function () {
+        // The data follows right after this call (setChartData): then the window is opened.
+        this.__chartWindowWanted = true
+      }
+      const hide = chartEditor.hide
+      chartEditor.hide = function () {
+        this.__chartWindowWanted = false
+        return hide.apply(this, arguments)
+      }
+      const setChartData = chartEditor.setChartData
+      chartEditor.setChartData = function (data) {
+        if (!this.__chartWindowWanted) return setChartData.apply(this, arguments)
+        this.__chartWindowWanted = false
+        void openChartWindow(this, data)
+      }
+    } catch {
+      // The chart's data is then shown as upstream shows it; nothing else of the editor is touched.
+      clearInterval(install)
     }
   }, 200)
+}
+
+// Upstream's view of a chart's data editor: the one instance its controller made. It is taken over
+// method by method, not its class: on the Linux runtime the class, as this script sees it, has no
+// prototype (the first run of these tests there ended every document's session on that).
+function chartEditorView() {
+  const application = window.DE || window.PE
+  if (!application || typeof application.getController !== 'function') return null
+  const controller = application.getController('Common.Controllers.ExternalDiagramEditor')
+  const made = controller && controller.diagramEditorView
+  if (made && typeof made.show === 'function' && typeof made.setChartData === 'function') return made
+  return null
 }
 
 async function openChartWindow(chartEditor, data) {

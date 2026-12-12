@@ -32,6 +32,10 @@ const CELL_POINT = `(() => {
   return { x: sdk.x + c.asc_getX() + c.asc_getWidth() / 2, y: sdk.y + c.asc_getY() + c.asc_getHeight() / 2 }
 })()`
 
+/** Whether upstream's view of a chart's data editor answers to this application: taken over as the editor
+ * starts, long before a chart is asked for. */
+const CHART_EDITOR_TAKEN_OVER = `(() => { const app = window.DE || window.PE; if (!app || typeof app.getController !== 'function') return 'no application'; const c = app.getController('Common.Controllers.ExternalDiagramEditor'); const v = c && c.diagramEditorView; if (!v) return 'the view is not made yet'; if (!v.__ownWindow) return 'not taken over'; return typeof v.setChartData === 'function' && typeof v.hide === 'function' ? 'yes' : 'taken over in part' })()`
+
 /** A clustered column chart from the Insert tab's chart menu. The menu is laid out as it is shown, and
  * under load the first press on the chart button's arrow now and then shows nothing: the arrow is
  * pressed again until the chart types are there. */
@@ -126,6 +130,7 @@ test('a chart in a document: its data opens in a spreadsheet window, a change th
   const list = await openList(acde)
   const doc = await createAndOpen(acde, list, '#new-docx', NEW_DOC)
   const id = await documentId(list, NEW_DOC)
+  await expect.poll(() => doc.evaluate(CHART_EDITOR_TAKEN_OVER), { timeout: 30_000, message: "upstream's chart data editor is this application's own" }).toBe('yes')
   await clickAt(doc, 640, 300)
   await doc.keyboard.insertText(ZH_RUN ? '图表之前的一段文字' : 'A paragraph before the chart')
   await pressKeys(doc, 'enter')
@@ -252,6 +257,7 @@ test('a chart in a presentation: its data opens in a spreadsheet window and a ch
   const list = await openList(acde)
   const slides = await createAndOpen(acde, list, '#new-pptx', NEW_SLIDES)
   const id = await documentId(list, NEW_SLIDES)
+  await expect.poll(() => slides.evaluate(CHART_EDITOR_TAKEN_OVER), { timeout: 30_000, message: "upstream's chart data editor is this application's own" }).toBe('yes')
   await clickAt(slides, 640, 730)
   const windowsBefore = new Set((await acde.windows()).map((window) => window.id))
   await insertChart(slides)
