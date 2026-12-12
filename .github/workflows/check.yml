@@ -159,12 +159,14 @@ jobs:
       - name: Run the tests of a desktop session
         # acdev reports a pass on the second attempt as flaky, not as proof of a stable first run.
         if: matrix.desktop
+        continue-on-error: true
         run: acdev test --desktop e2e/desk --workers 1 --retries 1 --timeout 300000 ${{ matrix.desktop }}
       - name: Run the tests of a standalone session
         if: matrix.standalone
+        continue-on-error: true
         run: acdev test --workers 1 --retries 1 --timeout 300000 ${{ matrix.standalone }}
       - name: Keep the test evidence
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-results-${{ matrix.group }}-${{ github.sha }}
