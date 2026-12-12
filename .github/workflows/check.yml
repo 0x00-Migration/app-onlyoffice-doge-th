@@ -87,7 +87,7 @@ jobs:
               e2e/list-en.e2e.ts
               e2e/list-open-flash.e2e.ts
               e2e/open-request.e2e.ts
-              e2e/de-downloads.e2e.ts
+              e2e/downloads.e2e.ts
               e2e/de-review-tab.e2e.ts
               e2e/de-clipboard.e2e.ts
               e2e/pe-clipboard.e2e.ts
@@ -100,6 +100,7 @@ jobs:
               e2e/sse-scroll.e2e.ts
               e2e/pe-slide-frame.e2e.ts
               e2e/pe-repaint.e2e.ts
+              e2e/chart-data.e2e.ts
           - name: core features and the Chinese labels, Chinese
             group: zh-core
             lang: zh_CN.UTF-8
@@ -126,6 +127,8 @@ jobs:
             desktop: >-
               e2e/labels-more.e2e.ts
               e2e/import-formats.e2e.ts
+              e2e/downloads.e2e.ts
+              e2e/chart-data.e2e.ts
             # The list with 150 documents (list-many, its words are the Chinese list's), the slideshow in
             # the one window of the session, and what the editor window says in Chinese while a script
             # is late or never comes.

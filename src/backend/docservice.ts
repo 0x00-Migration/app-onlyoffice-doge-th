@@ -10,7 +10,7 @@
 //     vendored ONLYOFFICE package.
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { existsSync, promises as fs } from 'node:fs'
+import { existsSync, readFileSync, promises as fs, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import http from 'node:http'
@@ -86,7 +86,7 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
   await fs.mkdir(filesDir, { recursive: true })
 
   const port = Number(process.env.PORT) || 3000
-  const converter = await findConverter(packageRoot)
+  const converter = findConverter(packageRoot)
 
   // DocService reads its configuration with node-config: defaults from its own config folder, and
   // everything that depends on where this app is installed from NODE_CONFIG.
@@ -258,6 +258,16 @@ export async function startDocService(options: DocServiceOptions, mount: (app: L
       res.sendFile(file)
     })
 
+    // ONLYOFFICE's embedding API (DocsAPI). A document or presentation editor loads it when a chart is
+    // to be edited: upstream shows the chart's data in a small spreadsheet of its own through it (here
+    // that is a window of the app's own instead, chart-data.ts). The package ships it as a template that
+    // Document Server's installer finishes; it is served as it is — what the template leaves open is
+    // only the version in the editors' addresses, which the script does without.
+    app.get('/web-apps/apps/api/documents/api.js', (_req: http.IncomingMessage, res: http.ServerResponse) => {
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8')
+      res.sendFile(path.join(packageRoot, 'web-apps', 'apps', 'api', 'documents', 'api.js.tpl'))
+    })
+
     mount(app)
 
     // The licence of ONLYOFFICE Docs — AGPL-3.0 with the terms of Ascensio System SIA. Its additional
@@ -338,7 +348,7 @@ function accountHome(): string {
 
 // Linux x86_64 is what the app ships for, so the converter is the one in the package. On a Mac it is
 // ONLYOFFICE Desktop Editors' converter, kept outside the repository; it is only for development.
-async function findConverter(packageRoot: string): Promise<Converter> {
+function findConverter(packageRoot: string): Converter {
   const directory = path.join(packageRoot, 'server', 'FileConverter', 'bin')
   const shipped = path.join(directory, 'x2t')
   if (process.platform !== 'darwin') return { binary: shipped, directory }
@@ -357,8 +367,9 @@ async function findConverter(packageRoot: string): Promise<Converter> {
   if (!existsSync(binary)) {
     throw new Error(`no converter on this Mac: ONLYOFFICE Desktop Editors' one is expected at ${binary} (see README, local development)`)
   }
-  // The converter reads its renderer configuration from its own directory. Here it names the package's
-  // engine files and font table, in place of those of ONLYOFFICE Desktop Editors.
+  // The converter reads its renderer configuration from the directory of its own binary, so the file is
+  // written next to it. It names this package's engine files and font table, in place of those of
+  // ONLYOFFICE Desktop Editors.
   const settings = [
     '<Settings>',
     `<file>${path.join(packageRoot, 'sdkjs', 'common', 'Native', 'native.js')}</file>`,
@@ -370,8 +381,26 @@ async function findConverter(packageRoot: string): Promise<Converter> {
     '</Settings>',
     '',
   ].join('\n')
-  const configFile = path.join(development, 'DoctRenderer.config')
-  if (!existsSync(configFile) || (await fs.readFile(configFile, 'utf8')) !== settings) await fs.writeFile(configFile, settings)
+  // Another copy of the app started from another place — a test session runs one of its own — rewrites
+  // the same file for its package, so it is written again whenever the converter is about to start.
+  // Otherwise a save would fail from the moment that other copy is gone and its file still stands.
+  const configFile = path.join(path.dirname(binary), 'DoctRenderer.config')
+  const nameThisPackage = () => {
+    let current = ''
+    try {
+      current = readFileSync(configFile, 'utf8')
+    } catch {
+      // There is no file yet, or it cannot be read: it is written.
+    }
+    if (current !== settings) writeFileSync(configFile, settings)
+  }
+  nameThisPackage()
+  const childProcess = require('node:child_process') as Loose
+  const spawn = childProcess.spawn
+  childProcess.spawn = function (command: string, ...rest: unknown[]) {
+    if (command === binary) nameThisPackage()
+    return spawn.call(this, command, ...rest)
+  }
   return { binary, directory }
 }
 

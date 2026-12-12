@@ -4,7 +4,7 @@ This application is a modified version of ONLYOFFICE Docs (DocumentServer) 10.0.
 (https://github.com/ONLYOFFICE/DocumentServer, tag v10.0.0; package version 10.0.0-169),
 developed by Ascensio System SIA (https://www.onlyoffice.com/).
 
-Modifications, made for Dopame OS between 2026-12-06 and 2026-12-11 (GitHub: doge-th, with AI
+Modifications, made for Dopame OS between 2026-12-06 and 2026-12-12 (GitHub: doge-th, with AI
 assistance — see README, "AI tools"):
 
  - The document service runs inside the application's backend instead of a server of its own,
@@ -36,7 +36,10 @@ assistance — see README, "AI tools"):
    covered are compacted with the upstream compactwidth layout after the document is ready
    (public/edit/boot.js). The spreadsheet Formula tab's non-flex toolbar groups are also top-aligned:
    this runtime lays them out taller than their content, which put the tab's controls below the toolbar
-   box, clipped and unclickable. The spreadsheet's cell styles gallery is shown only while it is open:
+   box, clipped and unclickable. The button beside a selected chart that adds and removes the chart's
+   elements is as wide as its icon: this runtime stretched it to a blank strip of almost 300 px (a
+   rule gives it the full width of a group whose width a browser takes from its content). The
+   spreadsheet's cell styles gallery is shown only while it is open:
    this runtime lays it out open while it is closed, and its invisible tiles took the clicks meant for
    what was drawn below. The presentation editor opens at its fit-to-page zoom rather than
    the fixed 100 %, after slide changes the view is taken back to the top of the current slide, and a
@@ -45,19 +48,45 @@ assistance — see README, "AI tools"):
    asserts the painted pixels). The same one-pixel nudge follows spreadsheet scrolling (wheel,
    PageDown/PageUp, scrollbar drags), so the painted row numbers match the rows again
    (public/edit/boot.js).
- - The spreadsheet's copy, cut and paste chords are answered from the page (public/edit/boot.js):
-   upstream relies on clipboard events of the document that this runtime does not deliver, so the
-   chords carried nothing. After the engine has copied, the cells' text is handed to the system
-   clipboard; a paste hands the clipboard's text to the engine as a table of values.
+ - The spreadsheet's copy, cut and paste are taken over where the key chords, the context menu and
+   the toolbar all arrive (public/edit/spreadsheet-clipboard.js): upstream relies on clipboard events
+   of the document that this runtime does not deliver, so the chords carried nothing, and the context
+   menu came up with upstream's warning dialog. What was copied in the sheet is pasted the engine's
+   own way, so a formula stays a formula and a cut moves its cells; the cells' text is handed to the
+   system clipboard, and text from another program is handed to the engine as a table.
  - The document editor's and the presentation editor's copy, cut and paste go through the same kind of
    bridge (public/edit/boot.js): the engine's Copy, Cut and Paste are taken over, which is where the
    key chords, the context menu and the toolbar all arrive. The engine's own buffer serves a paste
    inside the editor, the selected text is put on the system clipboard, and each of the three answers
    true, so that upstream no longer takes the call for a failure and shows its warning dialog.
- - The document editor's 下载为 tiles for JPG, PNG and HTML are made by the application's converter
-   from the document's file and saved through the system's save dialog (public/edit/boot.js,
-   public/documents.js): the engine's own files for these formats did not arrive on this runtime. The
-   比较 and 合并 buttons, which need a local file dialog this runtime cannot answer, are not shown.
+ - The editors' 下载为 tiles are connected to the system's save dialog (public/edit/boot.js,
+   public/documents.js). For JPG and PNG the document service makes an archive with one image a page,
+   a slide or a sheet: an archive of one image is saved as that image — a document of one page asked
+   for as a JPG is a JPG — and one of more is saved as the archive and said to hold that many images.
+   The document editor's HTML tile is made by the application's converter from the document's file, as
+   the engine's own file for it did not arrive on this runtime. The 比较 and 合并 buttons, which need
+   a local file dialog this runtime cannot answer, are not shown.
+ - The presentation editor's two 下载为 tiles for a video and for an animation answer that the format
+   is not supported (public/edit/boot.js): the engine says it can export GIF and MP4 on this runtime,
+   but an export that is started comes to nothing — no file, no progress, no message. Upstream's own
+   words are used, the ones it shows where the engine itself reports no format.
+ - A chart's data is edited in a spreadsheet window of the application's own (public/edit/boot.js,
+   src/backend/chart-data.ts): upstream shows it as a frame inside the window of the document or the
+   presentation editor, and a frame cannot load a page on this runtime, which left an empty "Chart
+   editor" over the document. The window that owns the chart leaves the data with the backend, the
+   other window takes it and brings back what the user makes of it, and the owner puts that into its
+   chart and keeps it as not saved until a save made from the application has the document service
+   write the file. The engine hands what came from the chart's data to the document service by itself
+   and reports "not modified" from then on, as it does for anything typed, while the file is written
+   only by a save made from the application; and it reports the document as modified the whole while
+   the chart's editor is open, so the window's flags are set from the engine's own word when that
+   editor closes. When the owner's window goes first, that window is closed after giving what was made
+   in it, and the owner saves and closes as usual. The embedding script the editors load for it (api.js) is served
+   from the package's template as it is (src/backend/docservice.ts).
+ - Before an editor window goes on from its document, it waits for the backend to have heard that the
+   window no longer has the document open (public/edit/boot.js). The request used to be sent without
+   waiting and could be lost with the window: the backend then kept waiting for a window that was
+   gone, and every later save of that document timed out, so its window could not be closed.
  - The presentation editor's presenter view is taken out of the two slideshow menus (public/edit/
    boot.js): on this runtime it opens a view that is never drawn and cannot be left. After a show the
    window is given back its place and size.
@@ -117,8 +146,11 @@ assistance — see README, "AI tools"):
    presentation gallery menus, the document list, open-document export, unsaved and native window close,
    the editors' File menu, the corrected Chinese labels, slide framing, toolbar clipping and grid
    clicks, a window whose request does not arrive, the editor's scripts in their order and at any
-   speed, the clipboard chords of all three editors and the hidden headers' menu, the document
-   editor's downloads, the slideshow, text imports, the list in both languages, a click into a
+   speed, the clipboard chords of all three editors and the hidden headers' menu, the images that
+   the 下载为 of all three editors makes, the document editor's HTML page and the presentation
+   editor's answer for a video and an animation, a chart's data in a document and a presentation and
+   a chart in a spreadsheet, the slideshow,
+   text imports, the list in both languages, a click into a
    dialog's text field, a document arriving
    by an open-file request, and the Manager's list/read actions; tools/store-race.test.ts and tools/window-notes.test.ts cover the
    store's concurrent writes, its choice of template, editor-session save requests and the notes.

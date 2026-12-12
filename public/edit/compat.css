@@ -1,6 +1,7 @@
 /* What the editors' pages need on this runtime beyond the web standards, in place before any of the
  * editor's styles applies (the pages link it right after /edit/compat.js). Nothing here changes how
- * anything looks; it changes what a click lands on. The runtime's hit testing — where a pointer event
+ * anything is meant to look; it changes what a click lands on, and what this runtime lays out otherwise
+ * than a browser would. The runtime's hit testing — where a pointer event
  * goes — differs from a browser's in two ways, both met with in ONLYOFFICE's own interface:
  *
  * 1. A positioned pseudo-element is hit-tested above the elements that follow it in the page, although
@@ -162,4 +163,12 @@
 .toolbar #slot-field-styles .combo-cell-styles .btn-group:not(.open) > .dropdown-menu,
 .toolbar #slot-field-styles .combo-cell-styles:not(.open) > .dropdown-menu {
   display: none !important;
+}
+
+/* The button beside a selected chart, which adds and removes the chart's elements (a title, an axis,
+ * a legend), is a menu button as wide as its icon and caret in a group as wide as its content. This
+ * runtime makes that group as wide as the space left in the view instead: the button was a blank strip
+ * of almost 300px beside the chart with its icon in the middle of it. */
+#chart-element-container .btn-group > .btn-toolbar.dropdown-toggle {
+  width: auto !important;
 }

@@ -10,6 +10,7 @@ import { textOfFile } from './ooxml.ts'
 import { internalCallbackUrl, internalFileUrl } from './urls.ts'
 import { convertTextImport, saveOpenDocument, textImportConversionReady } from './docservice.ts'
 import { dropWindowNote, nameWindow, noteWindow, takeWindowNote } from './window-notes.ts'
+import { bringChartData, chartDataState, chartOwnerGone, closeChartData, leaveChartData, ownerGoneChartData, takeChartData, touchChartData } from './chart-data.ts'
 import { detectTextEncoding } from './textimport.ts'
 import { langOf, t } from './messages.ts'
 
@@ -19,6 +20,24 @@ const MAX_BODY_BYTES = 200 * 1024 * 1024
 // report English as navigator.language, whatever the system's language is, and the editors would come up
 // in English on a system in another language; so the backend asks the system itself.
 let systemLanguageCode: string | null = null
+
+// The window that edits the data of a chart is opened for "chart:<id>": not a document of the store, but a
+// spreadsheet window all the same (chart-data.ts).
+function chartDocument(id: string, req: IncomingMessage): { id: string; kind: string; title: string } | null {
+  if (!/^chart:[0-9a-f-]{36}$/.test(id)) return null
+  let systemIsChinese = false
+  try {
+    systemIsChinese = /^zh/i.test(systemLanguage())
+  } catch {
+    // The system does not say: English.
+  }
+  return { id, kind: 'xlsx', title: t(langOf(req.headers['accept-language'], systemIsChinese), 'chart-data-title') }
+}
+
+// The data of a chart as its editor gives it: an object, never a bare value.
+function isChartData(data: unknown): boolean {
+  return typeof data === 'object' && data !== null
+}
 
 function languageOf(language: string, region: string): string {
   if (language === 'zh') return ['TW', 'HK', 'MO'].includes(region) ? 'zh-TW' : 'zh'
@@ -176,7 +195,8 @@ export function createShell() {
         }
         return sendJson(res, { locale })
       }
-    if (!pathname.startsWith('/documents') && !pathname.startsWith('/window-notes')) return sendError(req, res, 404, noSuchApiError())
+    if (!pathname.startsWith('/documents') && !pathname.startsWith('/window-notes') && !pathname.startsWith('/chart-data'))
+      return sendError(req, res, 404, noSuchApiError())
 
     try {
       // What a window was opened for, for when the request that tells it does not arrive (window-notes.ts).
@@ -184,7 +204,8 @@ export function createShell() {
         const body = await readJson(req)
         if (typeof body.by !== 'number' || typeof body.id !== 'string')
           throw new store.StoreError(400, '请求里要有打开方的窗口和要打开的文档', 'note-needs-origin-and-document')
-        const meta = await store.stat(body.id)
+        // The data of a chart is edited in a window of its own too (chart-data.ts): that window's "document" is of no kind the store keeps.
+        const meta = chartDocument(body.id, req) || (await store.stat(body.id))
         return sendJson(res, { note: noteWindow(body.by, { id: meta.id, kind: meta.kind, title: meta.title }) }, 201)
       }
       const noted = /^\/window-notes\/(note-\d+)$/.exec(pathname)
@@ -199,6 +220,53 @@ export function createShell() {
       if (forWindow) {
         if (method !== 'GET') return sendError(req, res, 405, methodNotAllowedError())
         return sendJson(res, { document: takeWindowNote(Number(forWindow[1])) })
+      }
+
+      // The data of a chart on its way between the window that owns the chart and the window that edits
+      // the data (chart-data.ts).
+      if (pathname === '/chart-data' && method === 'POST') {
+        const body = await readJson(req)
+        if (!isChartData(body && body.data)) throw new store.StoreError(400, '请求里要有图表的数据', 'chart-data-needs-data')
+        return sendJson(res, { id: leaveChartData(body.data, typeof body.by === 'number' ? body.by : 0, body.app === 'pe' ? 'pe' : 'de') }, 201)
+      }
+      const chart = /^\/chart-data\/([0-9a-f-]{36})(\/open|\/result|\/alive|\/closed|\/owner-gone)?$/.exec(pathname)
+      if (chart) {
+        const id = chart[1]
+        const action = chart[2] || ''
+        if (action === '/open' && method === 'GET') {
+          const left = takeChartData(id)
+          if (left === null) return sendError(req, res, 404, noSuchApiError())
+          return sendJson(res, left)
+        }
+        if (action === '/result' && method === 'PUT') {
+          const body = await readJson(req)
+          if (!isChartData(body && body.data)) throw new store.StoreError(400, '请求里要有图表的数据', 'chart-data-needs-data')
+          if (!bringChartData(id, body.data)) return sendError(req, res, 404, noSuchApiError())
+          return sendJson(res, { ok: true })
+        }
+        if (action === '/alive' && method === 'POST') {
+          const gone = chartOwnerGone(id)
+          if (gone === null) return sendError(req, res, 404, noSuchApiError())
+          touchChartData(id)
+          // Said with it whether the window that owns the chart is still there: where it is not, the
+          // editing window has nothing left to give what is made in it, and closes itself.
+          return sendJson(res, { ok: true, owner: !gone })
+        }
+        // Said as the window goes away, as a beacon: nothing is read of it.
+        if (action === '/closed' && method === 'POST') {
+          closeChartData(id)
+          return sendJson(res, { ok: true })
+        }
+        if (action === '/owner-gone' && method === 'POST') {
+          ownerGoneChartData(id)
+          return sendJson(res, { ok: true })
+        }
+        if (action === '' && method === 'GET') {
+          const state = chartDataState(id)
+          if (!state) return sendError(req, res, 404, noSuchApiError())
+          return sendJson(res, state)
+        }
+        return sendError(req, res, 405, methodNotAllowedError())
       }
 
       if (pathname === '/documents') {

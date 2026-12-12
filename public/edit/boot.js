@@ -9,15 +9,20 @@ import { window as self } from 'acde:window'
 import { registerActions } from '../actions.js'
 import { askForSystemLanguage, editorUrl } from '../editor-url.js'
 import { documentOf, exportFile, onLaterRequests, openDocumentWindow, saveToComputer, withExtension } from '../documents.js'
+import { fixSpreadsheetClipboard } from './spreadsheet-clipboard.js'
 
 const params = new URLSearchParams(location.search)
 const documentId = params.get('doc')
+// A window that edits the data of a chart is opened for "chart:<id>": not a document of the store. The
+// window of a document or presentation that owns the chart opens it (chartDataInOwnWindow below).
+const chartId = /^chart:([0-9a-f-]{36})$/.exec(documentId || '')?.[1] || ''
 // In a session with one window only the editor was shown in place of the document list: Back leads there.
 const backToList = params.get('back') === '1'
 // The language the editor is shown in (editor-url.js): Chinese on a system in Chinese, English on any
 // other. What this script says to the user is in it too.
 const LANG = params.get('lang') || navigator.language || 'en'
 const t = (zh, en) => (/^zh/i.test(LANG) ? zh : en)
+const CHART_TITLE = t('图表数据', 'Chart data')
 
 let editorConfig = null
 let docPayload = null
@@ -42,23 +47,25 @@ let zoomPercent = 100
 // The document is given back before the window goes on from it: the backend forgets this window, and the
 // session of the document ends with its last window — the next window to open the document waits for the
 // document's final save instead of joining the session that is ending, which the editor would refuse.
+// A window the backend never hears of again is waited for by every later save of the document, which then
+// fails although everything was saved. So where the window is still there, the request is heard before the
+// window goes (go). A beacon is no way to send it: on this runtime it delivers nothing.
 function releaseDocument(settled = false) {
   if (openRetryTimer) clearTimeout(openRetryTimer)
   const token = holder
   holder = null
-  if (!documentId || !token) return
+  if (!documentId || !token) return Promise.resolve()
   const url = `/api/documents/${encodeURIComponent(documentId)}/leave?holder=${encodeURIComponent(token)}&settled=${settled ? '1' : '0'}`
-  // The page may be going away as this is sent: a beacon outlives it.
-  if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url)) return
-  fetch(url, { method: 'POST', keepalive: true }).catch(() => {})
+  // The page may be going away as this is sent: the request is kept alive to outlive it.
+  return fetch(url, { method: 'POST', keepalive: true }).catch(() => {})
 }
 
 function go(after) {
   return () => {
     // This path has either saved the exact generation or had nothing to save. An export already queued
     // behind that save may finish with this window gone; a crash or reload does not get this assurance.
-    releaseDocument(true)
-    after()
+    // A backend that does not answer is not kept waiting for.
+    Promise.race([releaseDocument(true), new Promise((resolve) => setTimeout(resolve, 3000))]).then(after, after)
   }
 }
 
@@ -120,6 +127,58 @@ function scheduleOpenRetry() {
     tellEditor('openDocument', { doc: docPayload })
     scheduleOpenRetry()
   }, 8000)
+}
+
+// What the chart's data is in the editor, and what was last brought back from it: the editor's binary
+// workbook as text. Nothing is brought back before the user changes something.
+let chartPayload = null
+let chartSent = ''
+let chartResultTimer = null
+
+// A window that edits the data of a chart shows the spreadsheet editor the way upstream shows it as a
+// frame inside the window of the document or presentation editor: in the editor's mode for a chart's
+// data, where no file is opened and it waits for the data instead, which the owner left with the
+// backend. What is changed goes back when the window closes, as it goes back when upstream's dialog is
+// hidden.
+async function loadChartData() {
+  const response = await fetch(`/api/chart-data/${chartId}/open`)
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.error || `${t('无法打开图表数据', 'The chart data could not be opened')} (HTTP ${response.status})`)
+  chartPayload = body.data || null
+  return {
+    config: {
+      lang: params.get('lang') || navigator.language || 'en',
+      mode: 'editdiagram',
+      targetApp: body.app === 'pe' ? 'pe' : 'de',
+      canCoAuthoring: false,
+      canRequestClose: false,
+      canRequestSaveAs: false,
+      canRequestHistory: false,
+      canRequestHistoryClose: false,
+      canRequestRestore: false,
+      canRequestEditRights: false,
+      canRequestRename: false,
+      canRequestUsers: false,
+      canRequestCreateNew: false,
+      canRequestInsertImage: false,
+      canRequestMailMergeRecipients: false,
+      canRequestCompareFile: false,
+      canRequestSharingSettings: false,
+      canBackToFolder: false,
+      canMakeActionLink: false,
+      user: { id: 'chart-data', name: CHART_TITLE },
+      customization: { about: false, feedback: false, help: false, suggestFeature: false, forcesave: false, comments: false, zoom: 100 },
+    },
+    doc: {
+      fileType: 'xlsx',
+      key: chartId,
+      title: CHART_TITLE,
+      // What the engine knows as its own chart editor: it opens no file and waits for the data.
+      url: '_chart_',
+      permissions: { edit: true, download: false },
+    },
+    holder: null,
+  }
 }
 
 async function load() {
@@ -219,8 +278,7 @@ function configuration({ document: meta, editor }) {
 async function saveDownload(url, suggestedName) {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`${t('读取导出的文件失败', 'The exported file could not be read')} (HTTP ${response.status})`)
-  const saved = await saveToComputer(new Uint8Array(await response.arrayBuffer()), suggestedName)
-  say(saved ? t(`已导出 ${saved}`, `Exported ${saved}`) : t('已取消导出', 'Export cancelled'), 'info')
+  await saveMade(new Uint8Array(await response.arrayBuffer()), suggestedName)
 }
 
 // The editor's "Download as" (its File menu) has the engine make the file and then save it the way a
@@ -228,19 +286,87 @@ async function saveDownload(url, suggestedName) {
 // a frame — nothing would arrive — so the engine's one function for it is replaced, and the file is
 // saved where the user chooses instead.
 //
-// Three tiles of the "下载为" panel do not survive that path here. JPG and PNG are rasterised by the
-// engine from a canvas this runtime sometimes leaves unpainted, so the engine then keeps silent and no
-// file ever arrives (and when one does, it is proposed as "文档.bin", a name without an extension of
-// the chosen format, since the engine hands over an address that has none in it). HTML never comes
-// back at all. All three the app's own converter makes from the document's file, so the click on such
-// a tile is taken over and the copy is made the way the document list makes its exports.
-const SERVICE_MADE_FORMATS = ['jpg', 'png', 'html']
+// The tiles of that panel for JPG and PNG give an archive: the document service makes one image a
+// page, a slide or a sheet ("image1.jpg", "image2.jpg", ...) and packs them. An archive of one image
+// is saved as that image — a document of one page asked for as a JPG comes as a JPG; one of more is
+// saved as it is, and it is said how many images it holds.
+//
+// One tile does not survive any path here: the document editor's HTML never came back from the
+// engine's own. The app's converter makes it from the document's file, so the click on that tile is
+// taken over and the copy is made the way the document list makes its exports.
+const IMAGE_FORMATS = ['jpg', 'png']
+const SERVICE_MADE_FORMATS = ['html']
 let pickedDownloadFormat = null
 
+// The images an archive holds, as the document service writes it: the names of its central directory
+// are read for "image<N>.<ext>". An archive in any other form, or no archive, holds none here.
+function imageEntries(bytes) {
+  try {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let end = -1
+    for (let at = view.byteLength - 22; at >= Math.max(0, view.byteLength - 65557); at--) {
+      if (view.getUint32(at, true) === 0x06054b50) {
+        end = at
+        break
+      }
+    }
+    if (end < 0) return []
+    const count = view.getUint16(end + 10, true)
+    let at = view.getUint32(end + 16, true)
+    if (count === 0xffff || at === 0xffffffff) return []
+    const entries = []
+    for (let i = 0; i < count && at + 46 <= view.byteLength && view.getUint32(at, true) === 0x02014b50; i++) {
+      const nameLength = view.getUint16(at + 28, true)
+      const name = String.fromCharCode(...bytes.subarray(at + 46, at + 46 + nameLength))
+      const local = view.getUint32(at + 42, true)
+      if (/^image[0-9]+\.[a-z]+$/i.test(name) && local + 30 <= view.byteLength && view.getUint32(local, true) === 0x04034b50) {
+        const data = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
+        const size = view.getUint32(at + 20, true)
+        if (data + size <= view.byteLength) entries.push({ name, method: view.getUint16(at + 10, true), size, data })
+      }
+      at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
+    }
+    return entries
+  } catch {
+    return []
+  }
+}
+
+// One entry of such an archive as its bytes: as stored, or inflated. Where there are no means to
+// inflate, nothing is answered and the archive is saved as it is.
+async function inflatedEntry(bytes, entry) {
+  const packed = bytes.subarray(entry.data, entry.data + entry.size)
+  if (entry.method === 0) return packed
+  if (entry.method !== 8 || typeof DecompressionStream !== 'function') return null
+  try {
+    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    return new Uint8Array(await new Response(stream).arrayBuffer())
+  } catch {
+    return null
+  }
+}
+
+// What was made for a "下载为" tile is saved where the user chooses (an archive of one image as that
+// image, see above).
+async function saveMade(bytes, suggestedName) {
+  let more = ''
+  if (IMAGE_FORMATS.includes(pickedDownloadFormat)) {
+    const images = imageEntries(bytes)
+    if (images.length === 1) {
+      const image = await inflatedEntry(bytes, images[0])
+      if (image) {
+        bytes = image
+        suggestedName = withExtension(docPayload.title, images[0].name.split('.').pop())
+      }
+    } else if (images.length > 1) more = t(`（${images.length} 张图片）`, ` (${images.length} images)`)
+  }
+  const saved = await saveToComputer(bytes, suggestedName)
+  say(saved ? t(`已导出 ${saved}`, `Exported ${saved}`) + more : t('已取消导出', 'Export cancelled'), 'info')
+}
+
 function watchPickedDownloadFormat() {
-  // The tiles watched here are the document editor's; the other editors' downloads (the
-  // presentation's JPG/PNG among them) stay with the engine.
-  if (!location.pathname.includes('/documenteditor/')) return
+  // Every editor's tiles are watched for the format picked, by which the images are told apart from
+  // the other files (saveMade); taken over is the document editor's HTML only.
   document.addEventListener(
     'click',
     (event) => {
@@ -250,7 +376,7 @@ function watchPickedDownloadFormat() {
       const icon = tile.querySelector('[class*="svg-format-"]')
       const match = icon ? /svg-format-([a-z0-9]+)/i.exec(icon.className) : null
       pickedDownloadFormat = match ? match[1].toLowerCase() : null
-      if (pickedDownloadFormat && SERVICE_MADE_FORMATS.includes(pickedDownloadFormat)) {
+      if (pickedDownloadFormat && SERVICE_MADE_FORMATS.includes(pickedDownloadFormat) && location.pathname.includes('/documenteditor/')) {
         event.preventDefault()
         event.stopImmediatePropagation()
         void saveServiceCopy(pickedDownloadFormat)
@@ -260,7 +386,7 @@ function watchPickedDownloadFormat() {
   )
 }
 
-// A copy of the document in one of the formats the engine cannot reliably make here (documents.js).
+// A copy of the document in the one format that does not come back from the engine here (documents.js).
 async function saveServiceCopy(format) {
   try {
     // Upstream's own tile handler closes the file menu before it goes; the taken-over click must too,
@@ -281,19 +407,20 @@ async function saveServiceCopy(format) {
 function takeOverDownloads() {
   const engine = window.AscCommon
   if (!engine) return
-  const saveInstead = (url) => {
+  const saveInstead = async (url) => {
     // ".../output.docx/<title>.docx": the format is the extension of the file the service made. A file
     // the engine made itself has no such extension; the format the user picked is used instead.
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`${t('读取导出的文件失败', 'The exported file could not be read')} (HTTP ${response.status})`)
     const extension = new URL(url, location.href).pathname.match(/\.([a-z0-9]+)\/?$/i)
-    const name = withExtension(docPayload.title, extension ? extension[1] : pickedDownloadFormat || 'bin')
-    saveDownload(url, name).catch((error) => say(errorText(t('导出失败', 'Export failed'), error)))
+    await saveMade(new Uint8Array(await response.arrayBuffer()), withExtension(docPayload.title, extension ? extension[1] : pickedDownloadFormat || 'bin'))
   }
   // The engine defines that function in a script it loads later (sdk-all.js), by plain assignment.
   // So it is not replaced here — it is made a property that reads as this app's function whatever is
   // assigned to it later; the engine's own assignment is answered by doing nothing.
   Object.defineProperty(engine, 'getFile', {
     configurable: true,
-    get: () => saveInstead,
+    get: () => (url) => saveInstead(url).catch((error) => say(errorText(t('导出失败', 'Export failed'), error))),
     set: () => {},
   })
 }
@@ -315,6 +442,18 @@ function protectUnsavedClose() {
 function hideUnavailableComparison() {
   for (const id of ['slot-btn-compare', 'slot-btn-combine']) {
     for (const slot of document.querySelectorAll(`#${id}`)) slot.style.display = 'none'
+  }
+}
+
+// The presentation editor's "下载为" has two tiles more, for a video and for an animation. Upstream
+// asks the engine which formats it can export and, answered with none, says so itself. The engine
+// answers GIF and MP4 here, the export dialog opens, and an export that is started comes to nothing:
+// no file, no progress, no message. It is answered with none here, and the tile says what is so.
+function sayAnimatedExportUnavailable() {
+  const api = window.Asc && window.Asc.editor
+  if (!window.PE || !api || typeof api.asc_getSupportedAnimatedExportFormats !== 'function') return
+  api.asc_getSupportedAnimatedExportFormats = (done) => {
+    if (typeof done === 'function') done([])
   }
 }
 
@@ -551,90 +690,6 @@ function watchGridRepaints() {
   )
 }
 
-// The spreadsheet's Ctrl+C, Ctrl+X and Ctrl+V never carried anything on this runtime: the engine
-// copies and pastes with document.execCommand("copy"/"paste"), which the page cannot perform here, so
-// a copy filled only the engine's own buffer and every paste was lost outright (asc_Paste answered
-// false and showed the engine's safety tip instead). All three chords are bridged from the page, where
-// both halves work: after the engine has copied or cut (its own buffer, AscCommon.IG.fja, then holds
-// the copied cells), their text is handed to the system clipboard; on a paste, the clipboard's text is
-// handed to the engine as one of its own pastes (asc_PasteHtmlAsText), as a table of values. A cut
-// copies first and then marks the engine's cut, as before; the copied cells are not emptied by the
-// paste here. The cell editor keeps the engine's own handling (the chords there act on the text being
-// typed).
-function fixSpreadsheetClipboard() {
-  const engineCopyText = (engine) => {
-    const entry = engine && engine.fja && engine.fja.find((item) => Number(item.type) === 1)
-    return entry ? String(entry.data) : ''
-  }
-  const engineCopyHtml = (engine) => {
-    const entry = engine && engine.fja && engine.fja.find((item) => Number(item.type) === 2)
-    return entry ? String(entry.data) : ''
-  }
-  const textAsTable = (text) =>
-    '<table><tbody>' +
-    text
-      .split(/\r\n|\r|\n/)
-      .filter((row) => row !== '')
-      .map((row) => '<tr>' + row.split('\t').map((cell) => '<td>' + cell + '</td>').join('') + '</tr>')
-      .join('') +
-    '</tbody></table>'
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
-      const key = (event.key || '').toLowerCase()
-      if (key !== 'c' && key !== 'v' && key !== 'x') return
-      const api = window.Asc && window.Asc.editor
-      if (!api || api.isCellEdited || typeof api.asc_PasteHtmlAsText !== 'function') return
-      const active = document.activeElement
-      if (active && active.id !== 'area_id' && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return
-      const engine = window.AscCommon && AscCommon.IG
-      if (!engine) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      if (key === 'v') {
-        navigator.clipboard
-          .readText()
-          .then((text) => {
-            if (!text) return
-            // The paste itself lands the cells; on this runtime the engine's paste path then trips
-            // over its own completion slot (an uncaught TypeError that surfaces as the "使用文档时出
-            // 错" dialog), so the call is guarded and the slot is cleared after it.
-            try {
-              api.asc_PasteHtmlAsText(textAsTable(text), text)
-            } catch {
-              // the cells are in; nothing else to do here
-            }
-            setTimeout(() => {
-              try {
-                if (window.AscCommonExcel && AscCommonExcel.hs && AscCommonExcel.hs.Lr) AscCommonExcel.hs.Lr.cB = null
-              } catch {
-                // the engine may have been replaced under us; nothing to clear then
-              }
-            }, 0)
-          })
-          .catch(() => {})
-        return
-      }
-      api.asc_Copy()
-      setTimeout(() => {
-        const text = engineCopyText(engine)
-        if (!text) return
-        const html = engineCopyHtml(engine)
-        if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
-          const data = { 'text/plain': new Blob([text], { type: 'text/plain' }) }
-          if (html) data['text/html'] = new Blob([html], { type: 'text/html' })
-          navigator.clipboard.write([new ClipboardItem(data)]).catch(() => navigator.clipboard.writeText(text).catch(() => {}))
-        } else {
-          navigator.clipboard.writeText(text).catch(() => {})
-        }
-        if (key === 'x') api.asc_Cut()
-      }, 150)
-    },
-    true,
-  )
-}
-
 // The cell styles gallery of the spreadsheet's toolbar is found laid out open when the editor loads:
 // its tiles cover the toolbar, the formula bar and the sheet, where they take the clicks meant for
 // what is drawn there, until some later layout step closes it. Close it right away, the way closing
@@ -760,7 +815,7 @@ function watchFullScreenExit() {
 // ONLYOFFICE Docs is used here in a modified version, and its licence asks a modified version to say so
 // where the user can see it, with the licence within reach: the editor's About box says it, and shows
 // the licence's full text (the backend's /license.txt) on request.
-const MODIFIED_ON = '2026-12-11'
+const MODIFIED_ON = '2026-12-12'
 
 function noticeInAbout(attempt = 0) {
   const app = window.DE || window.PE || window.SSE
@@ -827,11 +882,210 @@ function noticeInAbout(attempt = 0) {
 }
 
 function saveNow() {
+  // A chart's data has no file to be saved to: what is changed in it goes to its chart as it changes.
+  if (chartId) return
   // With "forcesave" on, the editor's Save sends everything typed to the document service, which
   // writes the document's file and then reports back.
   dirty = true
   const api = window.Asc && window.Asc.editor
   if (api && typeof api.asc_Save === 'function') api.asc_Save()
+}
+
+// The editor of a chart's data has opened its empty sheet. The chart's data goes into it the way the
+// window that owns the chart sends it to upstream's frame ("setChartData"), and what is made of the
+// data comes back the same way ("getChartData" is asked, and "chartData" is the answer).
+let chartSending = Promise.resolve()
+let chartAnswered = true
+// The chart whose data is being edited in a window of its own from this window, while that window is
+// up: it is finished before this window saves and goes (leaveThen).
+let chartEditing = null
+
+function chartWindowHeard(data) {
+  if (!data) return
+  if (data.type === 'documentReady' && chartPayload !== null) {
+    const payload = chartPayload
+    chartPayload = null
+    chartSent = String((payload && payload.binary) || '')
+    tellEditor('internalCommand', { command: 'setChartData', data: payload })
+  } else if (data.type === 'chartData' && data.data && data.data.data && typeof data.data.data === 'object') {
+    chartAnswered = true
+    const made = data.data.data
+    if (String(made.binary) !== chartSent) {
+      chartSent = String(made.binary)
+      chartSending = fetch(`/api/chart-data/${chartId}/result`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ data: made }),
+      }).catch(() => {})
+    }
+  }
+}
+
+// What is changed in a chart's data goes back to its chart as it is changed: a moment after each
+// change, and while no cell is being typed in.
+function chartResultSoon() {
+  if (chartResultTimer) clearTimeout(chartResultTimer)
+  chartResultTimer = setTimeout(askChartData, 400)
+}
+
+function askChartData() {
+  chartResultTimer = null
+  const api = window.Asc && window.Asc.editor
+  if (api && api.isCellEdited) {
+    chartResultSoon()
+    return
+  }
+  chartAnswered = false
+  tellEditor('internalCommand', { command: 'getChartData' })
+}
+
+// The window of a chart's data goes once what was changed last is on its way to the chart. A cell being
+// typed in is ended first, as upstream's frame ends it when it is asked whether it can close.
+// What is said to the backend as this window closes by its own decision (main adds to it).
+const closingWith = []
+let chartClosing = false
+async function closeChartWindow() {
+  if (chartClosing) return
+  chartClosing = true
+  if (chartResultTimer) clearTimeout(chartResultTimer)
+  chartResultTimer = null
+  tellEditor('internalCommand', { command: 'queryClose', data: {} })
+  askChartData()
+  const deadline = Date.now() + 2000
+  while (!chartAnswered && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
+  await chartSending
+  // Said here, where it is sure to be heard, and not only as the page goes.
+  for (const say of closingWith) await say()
+  self.close()
+}
+
+// Upstream edits the data of a chart in a small spreadsheet shown as a frame inside this window. A
+// frame cannot load a page on this runtime, so the spreadsheet is a window of this app's own instead:
+// when the chart editor is asked for, the chart's data is left with the backend (chart-data.ts), the
+// window is opened for it, and what that window makes of the data — as the chart's own binary workbook,
+// the form upstream's frame brings back — is put into the chart as it comes, by the very handling
+// upstream gives its frame's answer. The window closes when the user is done; nothing else is needed.
+function chartDataInOwnWindow() {
+  let tries = 0
+  const install = setInterval(() => {
+    const chartEditor = window.Common && Common.Views && Common.Views.ExternalDiagramEditor
+    if (!chartEditor) {
+      // The class comes with the editor's scripts; it is there long before a chart is asked for.
+      if (++tries >= 600) clearInterval(install)
+      return
+    }
+    clearInterval(install)
+    if (chartEditor.prototype.__ownWindow) return
+    chartEditor.prototype.__ownWindow = true
+    chartEditor.prototype.show = function () {
+      // The data follows right after this call (setChartData): then the window is opened.
+      this.__chartWindowWanted = true
+    }
+    const hide = chartEditor.prototype.hide
+    chartEditor.prototype.hide = function () {
+      this.__chartWindowWanted = false
+      return hide.apply(this, arguments)
+    }
+    const setChartData = chartEditor.prototype.setChartData
+    chartEditor.prototype.setChartData = function (data) {
+      if (!this.__chartWindowWanted) return setChartData.apply(this, arguments)
+      this.__chartWindowWanted = false
+      void openChartWindow(this, data)
+    }
+  }, 200)
+}
+
+async function openChartWindow(chartEditor, data) {
+  let id = ''
+  // What this window had not saved before the chart's data was opened stays so: the flags are told anew
+  // when the chart's editing is at its end (closeChartEditing).
+  const wasDirty = dirty
+  const ownerGone = () => fetch(`/api/chart-data/${id}/owner-gone`, { method: 'POST', keepalive: true }).catch(() => {})
+  try {
+    const response = await fetch('/api/chart-data', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ data, app: window.PE ? 'pe' : 'de', by: self.id }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`)
+    id = body.id
+    await openDocumentWindow({ id: `chart:${id}`, kind: 'xlsx', title: CHART_TITLE, hops: 0 })
+    // Said as this window goes away — by leaveThen before it saves, or as a beacon as its page goes:
+    // the other window then closes, giving what was made in it first.
+    window.addEventListener('pagehide', ownerGone)
+    chartEditing = { finish: ownerGone }
+  } catch (error) {
+    say(errorText(t('无法打开图表数据', 'The chart data could not be opened'), error))
+    // Left as it is when the other window is gone, or the document would not take its keys again.
+    closeChartEditing(wasDirty, false)
+    return
+  }
+  // What the other window makes of the data is asked for while that window is up.
+  let sent = String((data && data.binary) || '')
+  let unanswered = 0
+  let changed = false
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    let state = null
+    try {
+      state = await (await fetch(`/api/chart-data/${id}`)).json()
+    } catch {
+      // asked again in a moment
+    }
+    if (!state || typeof state !== 'object') {
+      // A backend that does not answer is not gone for good: asked again, for a while.
+      if (++unanswered < 20) continue
+      break
+    }
+    unanswered = 0
+    const result = state.result
+    if (result && typeof result === 'object' && String(result.binary) !== sent) {
+      sent = String(result.binary)
+      changed = true
+      chartEditor.fireEvent('internalmessage', chartEditor, { type: 'chartData', data: { data: result } })
+    }
+    if (!state.open) break
+  }
+  // The window is gone: the chart's editing is at its end, as it is when upstream's dialog is hidden.
+  window.removeEventListener('pagehide', ownerGone)
+  closeChartEditing(wasDirty, changed)
+  chartEditing = null
+}
+
+// The chart's editing is at its end: the engine's chart editor is closed, as upstream closes it when its
+// dialog is hidden, and the flags follow the engine's own word. The engine counts the document as modified
+// the whole while that editor is open — though nothing can be changed in the document then — and says
+// nothing when it closes: that is not an action of its own. What came from the chart's data it treats as
+// it does anything typed: sent to the document service at once, and "not modified" from then on, while
+// the file itself is written only by a save made from here (leaveThen). It is kept as not saved until
+// then, as anything typed is. The engine's own flag is not set for it: set with nothing for the engine to
+// send, it makes every save wait for a change that never comes.
+function closeChartEditing(wasDirty, dataChanged) {
+  const editor = window.Asc && window.Asc.editor
+  try {
+    if (editor && typeof editor.asc_onCloseFrameEditor === 'function') editor.asc_onCloseFrameEditor()
+    if (editor && typeof editor.asc_enableKeyEvents === 'function') editor.asc_enableKeyEvents(true)
+  } catch {
+    // The editor has gone with its window.
+  }
+  modified = Boolean(editor && typeof editor.isDocumentModified === 'function' && editor.isDocumentModified())
+  dirty = wasDirty || dataChanged
+}
+
+// The chart's editing is at its end: its window closes and gives what was made in it, which comes into
+// the chart (openChartWindow). While that window is up the engine does not save the document — it was
+// closed before, and the document's window did not close.
+async function finishChartEditing() {
+  const editing = chartEditing
+  if (!editing) return
+  try {
+    await editing.finish()
+  } catch {
+    // Asked again in a moment, as the window says of itself.
+  }
+  const deadline = Date.now() + 15000
+  while (chartEditing === editing && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200))
 }
 
 function onMessage(event) {
@@ -848,12 +1102,28 @@ function onMessage(event) {
   switch (msg.event) {
     case 'onAppReady':
       editorReady = true
-      takeOverDownloads()
+      if (!chartId) takeOverDownloads()
       openInEditor()
+      break
+    case 'onInternalMessage':
+      // The editor of a chart's data says of itself to the window that owns the chart this way, as it
+      // would to upstream's frame (chartDataInOwnWindow below).
+      if (chartId) chartWindowHeard(msg.data)
       break
     case 'onDocumentReady':
       documentReady = true
       if (openRetryTimer) clearTimeout(openRetryTimer)
+      if (chartId) {
+        redrawIcons()
+        fixSpreadsheetClipboard()
+        // A window of its own is not what a user looks for: said for a moment how this one works.
+        const hint = t('在这里修改图表的数据；关闭这个窗口时，图表随之更新。', "Edit the chart's data here: the chart takes it when this window is closed.")
+        say(hint, 'info')
+        setTimeout(() => {
+          if (message.textContent === hint) say('')
+        }, 8000)
+        break
+      }
       protectUnsavedClose()
       say('')
       redrawIcons()
@@ -862,6 +1132,7 @@ function onMessage(event) {
       watchPickedDownloadFormat()
       void watchEditorSaveRequests()
       if (location.pathname.includes('/documenteditor/')) hideUnavailableComparison()
+      else if (window.PE) sayAnimatedExportUnavailable()
       if (location.pathname.includes('/spreadsheeteditor/')) {
         fixSpreadsheetClipboard()
         closeCellStylesGallery()
@@ -888,6 +1159,7 @@ function onMessage(event) {
       }
       if (location.pathname.includes('/documenteditor/')) fixDocumentClipboard()
       if (location.pathname.includes('/presentationeditor/')) fixPresentationClipboard()
+      chartDataInOwnWindow()
       break
     case 'asc_onZoomChange':
       if (msg.data && typeof msg.data.percent === 'number') zoomPercent = msg.data.percent
@@ -895,10 +1167,14 @@ function onMessage(event) {
     case 'onDocumentStateChange':
       modified = msg.data === true
       if (modified) dirty = true
+      if (chartId && modified) chartResultSoon()
       break
     case 'onRequestClose':
       // The header's Back button, and the window menu's item to close the document.
-      if (backToList) leaveThen(go(() => (location.href = '/')))
+      if (chartId) {
+        // A chart's data goes back to its chart first, as it does when the window's own close button is used.
+        void closeChartWindow()
+      } else if (backToList) leaveThen(go(() => (location.href = '/')))
       else leaveThen(go(() => self.close()))
       break
     case 'onDownloadAs':
@@ -1006,6 +1282,12 @@ async function saveForLeaving() {
 }
 
 async function leaveThen(after) {
+  // A chart's data has no file: there is nothing to save before going on from its window.
+  if (chartId) {
+    after()
+    return
+  }
+  if (chartEditing) await finishChartEditing()
   if (afterSave) return
   if (!editorHasChanges() && !dirty) {
     after()
@@ -1033,6 +1315,10 @@ async function leaveThen(after) {
 }
 
 self.on('beforeclose', () => {
+  if (chartId) {
+    void closeChartWindow()
+    return false
+  }
   leaveThen(go(() => self.close()))
   return false
 })
@@ -1115,6 +1401,25 @@ async function main() {
   console.log('[boot] start', documentId, location.href)
   window.addEventListener('pagehide', () => console.log('[boot] pagehide', location.href))
   window.addEventListener('message', onMessage)
+  if (chartId) {
+    // The window that owns the chart asks for this one while it is up (openChartWindow): it is said of,
+    // and said whether that one is still there — gone, nothing takes what is made here, and this
+    // window goes too.
+    const alive = () =>
+      fetch(`/api/chart-data/${chartId}/alive`, { method: 'POST' })
+        .then((response) => response.json())
+        .then((body) => {
+          if (body && body.owner === false) void closeChartWindow()
+        })
+        .catch(() => {})
+    alive()
+    setInterval(alive, 3000)
+    // Said as this window goes, so that the owner knows at once and goes on from the chart (a beacon is
+    // not delivered from this runtime: the owner waited for this window to fall silent, 15 seconds).
+    const sayClosed = () => fetch(`/api/chart-data/${chartId}/closed`, { method: 'POST', keepalive: true }).catch(() => {})
+    window.addEventListener('pagehide', sayClosed)
+    closingWith.push(sayClosed)
+  }
   // The editor's own scripts (public/edit/modules.js) say so when one of them could not be had.
   window.addEventListener('editor-scripts-failed', (event) => {
     const url = String((event.detail && event.detail.url) || '')
@@ -1137,7 +1442,7 @@ async function main() {
   for (const data of window.__onlyofficeEarlyEvents.splice(0)) onMessage({ source: window, data })
   window.removeEventListener('message', window.__onlyofficeEarlyListener)
   try {
-    const loaded = configuration(await load())
+    const loaded = chartId ? await loadChartData() : configuration(await load())
     editorConfig = loaded.config
     docPayload = loaded.doc
     holder = loaded.holder

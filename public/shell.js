@@ -51,7 +51,7 @@ const WORDS = {
     noResults: '没有匹配的文档。换个关键词试试。',
     empty: '还没有文档。点“新建文档”，或点“从本机导入”打开一个 docx / xlsx / pptx 文件。',
     licenceNote:
-      '，由 Ascensio System SIA 开发，许可证为 GNU Affero General Public License v3 及其附加条款。本应用是为适配 Dopame OS 做了修改的版本（修改于 2026-12-11），不是 ONLYOFFICE 的官方发行版。',
+      '，由 Ascensio System SIA 开发，许可证为 GNU Affero General Public License v3 及其附加条款。本应用是为适配 Dopame OS 做了修改的版本（修改于 2026-12-12，不是 ONLYOFFICE 的官方发行版。',
     licence: '许可证全文',
     licenceFailed: '读取许可证失败',
     renameTitle: '重命名文档',
@@ -117,7 +117,7 @@ const WORDS = {
     noResults: 'No matching documents. Try another word.',
     empty: 'No documents yet. Click “New document”, or open a docx / xlsx / pptx file with “Import from this computer”.',
     licenceNote:
-      ', developed by Ascensio System SIA, licensed under the GNU Affero General Public License v3 with additional terms. This application is a version modified for Dopame OS (modified on 2026-12-11), not an official ONLYOFFICE distribution.',
+      ', developed by Ascensio System SIA, licensed under the GNU Affero General Public License v3 with additional terms. This application is a version modified for Dopame OS (modified on 2026-12-12), not an official ONLYOFFICE distribution.',
     licence: 'Full licence',
     licenceFailed: 'Could not read the licence',
     renameTitle: 'Rename document',
