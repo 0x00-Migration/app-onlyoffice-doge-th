@@ -83,7 +83,9 @@ test('演示“下载为”的图片：一张幻灯片得到图片本身，三�
   const zip = `${home}/三张.png`
   await downloadAs(acde, editor, 'png', zip)
   const entries = [...zipFiles(new Uint8Array(readFileSync(zip))).keys()]
-  expect(entries, 'an image a slide').toEqual(['image1.png', 'image2.png', 'image3.png'])
+  // The document service makes the slides' images side by side, and which is entered first in the
+  // archive is not fixed (on the CI's Linux runtime: the second, the third, then the first). The names are.
+  expect([...entries].sort(), 'an image a slide').toEqual(['image1.png', 'image2.png', 'image3.png'])
   expect(await editor.evaluate(MESSAGE)).toContain(ZH_RUN ? '（3 张图片）' : '(3 images)')
 
   for (const format of ['video', 'animation']) {
