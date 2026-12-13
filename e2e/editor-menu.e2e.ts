@@ -19,7 +19,8 @@ for (const [button, title] of EDITORS) {
     const editor = await createAndOpen(acde, list, button, title)
     await clickElement(editor, "document.getElementById('file')")
     await expect
-      .poll(() => editor.evaluate("document.getElementById('file-menu-panel').getBoundingClientRect().width > 0"), { timeout: 15_000 })
+      // Thirty seconds: what is tested is what the menu offers, and on a loaded runner (the Linux CI) it was once not up in fifteen.
+      .poll(() => editor.evaluate("document.getElementById('file-menu-panel').getBoundingClientRect().width > 0"), { timeout: 30_000 })
       .toBe(true)
     await pause(600)
     // The menu itself is up, with what is used in this app.

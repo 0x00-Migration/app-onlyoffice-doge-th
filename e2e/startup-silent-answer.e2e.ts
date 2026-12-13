@@ -57,10 +57,13 @@ test('a document is opened although the first font asked for is never answered t
   await editorReady(editor)
   expect(await editor.evaluate<string>('JSON.stringify(window.__again)'), 'the opening was not begun again').toBe('false')
   expect(await editor.evaluate<number>('window.__neverSent'), 'a font was asked for and not sent').toBe(1)
-  // Asked for a second time on the same request, and answered then.
-  expect(
+  // Asked again on the same request, and answered then. Not exactly once: on a slow runner the asking again
+  // can be four seconds without an answer too, and be asked for again in its turn (seen on the Linux CI).
+  const asked = JSON.parse(
     await editor.evaluate<string>("JSON.stringify([(window.__bootTimeline || []).filter((line) => /it is asked again/.test(line)).length, (window.__bootTimeline || []).some((line) => / had [^ ]*\\/fonts\\//.test(line))])"),
-  ).toBe('[1,true]')
+  ) as [number, boolean]
+  expect(asked[0], 'asked for again').toBeGreaterThanOrEqual(1)
+  expect(asked[1], 'and answered then').toBe(true)
   await expect(editor.locator('#editor-window-message')).toBeHidden()
   await clickAt(editor, 640, 300)
   await editor.keyboard.insertText('Opened although a font was not answered')

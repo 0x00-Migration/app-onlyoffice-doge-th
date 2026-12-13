@@ -59,18 +59,23 @@ export async function openList(acde: Acde, existing?: AppWindow): Promise<AppWin
   return list
 }
 
+/** A click on the list that opens a document's window. Under load the runner now and then reports "the page went
+ *  away (it reloaded or loaded another document)" for it, although the list is where it was and the window was
+ *  opened: that is not failed on — the caller looks for the window, and fails when there is none. Anything else
+ *  the click throws is a failure. */
+export async function openingClick(list: AppWindow, selector: string): Promise<void> {
+  await list.locator(selector).click().catch((error) => {
+    if (!/the page went away/.test(String(error))) throw error
+  })
+}
+
 export async function createAndOpen(acde: Acde, list: AppWindow, button: string, title: string): Promise<AppWindow> {
   const wanted = DEFAULT_TITLES[title] ?? title
   const before = new Set((await acde.windows()).map((window) => window.id))
   await list.locator(button).click()
   await expect(list.locator('#status')).toHaveText(`${CREATED} ${wanted}`)
-  // This click opens the document's window. Under load the runner now and then reports "the page went
-  // away (it reloaded or loaded another document)" for it, although the list is where it was and the
-  // window was opened — the loop below finds that window, and still fails when there is none. Anything
-  // else the click throws is a failure.
-  await list.locator(`#document-rows button[aria-label="${OPEN} ${wanted}"]`).click().catch((error) => {
-    if (!/the page went away/.test(String(error))) throw error
-  })
+  // This click opens the document's window (openingClick); the loop below finds that window, and fails when there is none.
+  await openingClick(list, `#document-rows button[aria-label="${OPEN} ${wanted}"]`)
   for (let i = 0; i < 100; i++) {
     const added = (await acde.windows()).find((window) => !before.has(window.id))
     if (added) {

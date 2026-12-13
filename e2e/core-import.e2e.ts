@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { clickAt, documentId, downloadAs, editorReady, goToCell, openList, pause, pdfText, pressKeys, saveAndClose } from './helpers.ts'
+import { clickAt, documentId, downloadAs, editorReady, goToCell, openList, openingClick, pause, pdfText, pressKeys, saveAndClose } from './helpers.ts'
 
 async function importAndOpen(acde: any, list: any, file: string) {
   const before = new Set((await acde.windows()).map((window: any) => window.id))
   await acde.chooseFiles([file])
-  await list.locator('#import').click()
+  // This click opens the imported document's window (openingClick); the loop below finds it.
+  await openingClick(list, '#import')
   for (let i = 0; i < 120; i++) {
     const added = (await acde.windows()).find((window: any) => !before.has(window.id))
     if (added) {

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { clickAt, clickElement, CREATED, editorReady, NEW_SLIDES, openList, OPEN, pause, pressKeys, RESIZED, savedFile, toolbarIconButton } from './helpers.ts'
+import { clickAt, clickElement, CREATED, editorReady, NEW_SLIDES, openList, OPEN, openingClick, pause, pressKeys, RESIZED, savedFile, toolbarIconButton } from './helpers.ts'
 
 // Copy positions of slide-sized images onto the view canvas, as the engine draws them. Installed as
 // an init script, so the first draw of the opened editor is captured too.
@@ -120,7 +120,7 @@ test('the current slide keeps its title visible across slide changes', async ({ 
   await win.locator('#new-pptx').click()
   await expect(win.locator('#status')).toHaveText(`${CREATED} ${NEW_SLIDES}`, { timeout: 30_000 })
   const before = new Set((await acde.windows()).map((window) => window.id))
-  await win.locator(`#document-rows button[aria-label="${OPEN} ${NEW_SLIDES}"]`).click()
+  await openingClick(win, `#document-rows button[aria-label="${OPEN} ${NEW_SLIDES}"]`)
   // The desktop gives the document a window of its own; a session with one window only shows the
   // editor in place of the list. Wait for whichever of the two happens.
   let editor = win

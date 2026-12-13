@@ -2,7 +2,7 @@
 // from the moment the window appears until its editor has the document, the list's table and toolbar
 // are never on show in it.
 import { expect, test } from 'acdev/test'
-import { CREATED, documentId, editorReady, NEW_DOC, openList, OPEN, pause } from './helpers.ts'
+import { CREATED, documentId, editorReady, NEW_DOC, openList, OPEN, openingClick, pause } from './helpers.ts'
 
 test('a window opened for a document never shows the list', async ({ acde, home }) => {
   const list = await openList(acde)
@@ -11,7 +11,7 @@ test('a window opened for a document never shows the list', async ({ acde, home 
   const id = await documentId(list, '新文档.docx')
 
   const before = new Set((await acde.windows()).map((window) => window.id))
-  await list.locator(`button[aria-label="${OPEN} ${NEW_DOC}"]`).click()
+  await openingClick(list, `button[aria-label="${OPEN} ${NEW_DOC}"]`)
 
   // From the moment the new window exists, look into it as often as the runtime allows and keep what
   // its page was showing: the list may never be one of them.
