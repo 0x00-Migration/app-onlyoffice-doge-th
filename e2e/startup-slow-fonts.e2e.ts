@@ -4,6 +4,8 @@
 // made the spreadsheet editor fail with "an error has occurred while opening the file", and kept the
 // document and presentation editors at their loading picture for good. It came and went with the speed
 // of the machine, so the fonts are held back here for longer than the retry's wait.
+// A request that is not answered for four seconds is asked again meanwhile (boot.js): these fonts are held
+// back on every asking, and answer the first asking after fifteen seconds.
 import { expect, test } from 'acdev/test'
 import { clickAt, editorReady, goToCell, openedInListWindow, pressKeys, readCell, selectedText } from './helpers.ts'
 
@@ -21,7 +23,8 @@ const HOOK = `(() => {
     return open.call(this, method, url, ...rest)
   }
   XMLHttpRequest.prototype.send = function (...args) {
-    if (this.heldFont) return setTimeout(() => send.apply(this, args), ${HOLD})
+    // Of the askings of one request that were held back, only the first that finds the request still open sends it.
+    if (this.heldFont) return setTimeout(() => { if (this.readyState === 1) send.apply(this, args) }, ${HOLD})
     return send.apply(this, args)
   }
   const post = window.postMessage.bind(window)

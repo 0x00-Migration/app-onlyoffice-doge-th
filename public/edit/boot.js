@@ -58,29 +58,174 @@ window.addEventListener('unhandledrejection', (event) => {
   note(`unhandled rejection ${String((reason && reason.message) || reason || '').slice(0, 160)}`)
 })
 
-// The editor's own requests while it opens (its fonts above all), with how each of them ended: an opening
-// that will never end is told from one that is merely slow by what is still out.
+// The editor's own requests while it opens (its fonts above all), and what is done about one that does not
+// come back. On a loaded Linux machine an opening now and then stayed at its loading picture for good
+// after it took the document, and the stories of those openings show two kinds. In one, the request was
+// done — its end had reached the request object — and the editor was not told of it: the editor waits to
+// be told by a handler it sets as a property of the request, and that had not run. In the other, the
+// request was not answered at all: fifteen fonts were asked at once, fourteen came back in twenty
+// milliseconds, and the fifteenth never did. So, until the document is ready:
+//  - every request has a listener of this script's own on its load event, next to the editor's handler
+//    (since it has, the first kind was not seen again on the Linux CI; why that is, is not known);
+//  - four times a second the requests still out are looked at. One that is done without the editor
+//    having been told is told of by this script. One that is not answered for four seconds is asked
+//    again, on the same request object (so what the editor set on it stands), twice at most, and for
+//    reading only.
+// What the runtime may still deliver of an end that this script has told of is not passed on twice.
 {
   const open = XMLHttpRequest.prototype.open
   const send = XMLHttpRequest.prototype.send
+  const setHeader = XMLHttpRequest.prototype.setRequestHeader
+  const setMime = XMLHttpRequest.prototype.overrideMimeType
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    this.bootUrl = String(url)
+    this.bootSpec = { method: String(method).toUpperCase(), url: String(url), rest, headers: [], mime: undefined }
     return open.call(this, method, url, ...rest)
   }
-  XMLHttpRequest.prototype.send = function (...args) {
-    const url = this.bootUrl
-    // The editor's hundred-odd page templates are not noted: many, quick, and all alike.
-    if (url && !documentReady && !/\.template$/.test(url)) {
-      const name = url.replace(/^https?:\/\/[^/]+/, '').slice(-48)
-      const at = performance.now()
-      note(`asked ${name}`)
-      this.addEventListener('loadend', () => {
-        note(`${this.status === 200 ? 'had' : `failed ${this.status}`} ${name} after ${Math.round(performance.now() - at)} ms`)
-      })
+  XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    if (this.bootSpec) this.bootSpec.headers.push([name, value])
+    return setHeader.call(this, name, value)
+  }
+  if (typeof setMime === 'function') {
+    XMLHttpRequest.prototype.overrideMimeType = function (type) {
+      if (this.bootSpec) this.bootSpec.mime = type
+      return setMime.call(this, type)
     }
+  }
+  XMLHttpRequest.prototype.send = function (...args) {
+    if (this.bootSpec && this.bootSpec.url) watchRequest(this, this.bootSpec, args[0])
     return send.apply(this, args)
   }
 }
+
+// What the editor asked for, newest last, with how each request stands: looked at while the document
+// opens (below) and read when an opening is given up on (watchTheOpening).
+const requests = []
+
+// How long a request of an opening may be out without an answer before it is asked again, and how often
+// that is done; how often the requests still out are looked at.
+const ASK_AGAIN_AFTER = 4000
+const ASK_AGAIN_TIMES = 2
+const LOOK_EVERY = 400
+
+function watchRequest(request, spec, body) {
+  const url = spec.url
+  // The editor's hundred-odd page templates are not noted: many, quick, and all alike.
+  const noted = !documentReady && !/\.template$/.test(url)
+  const name = url.replace(/^https?:\/\/[^/]+/, '').slice(-48)
+  // A request object can be used for more than one request: what belongs to each is kept apart.
+  const turn = (request.bootTurn = (request.bootTurn || 0) + 1)
+  const mine = () => request.bootTurn === turn
+  const record = {
+    request, spec, body, name, turn, noted, at: performance.now(), asks: request.bootAsks || 1,
+    over: false, failed: false, state: 0, status: 0, by: '', told: '', ways: null, heard: null, handed: null,
+  }
+  const heard = (record.heard = {})
+  const handed = (record.handed = {})
+  const ways = (record.ways = {})
+  requests.push(record)
+  if (noted) note(`asked ${name}`)
+  // This script's own listener, next to the editor's handler (said above).
+  request.addEventListener('load', () => {})
+  for (const type of ['error', 'abort', 'timeout']) {
+    request.addEventListener(type, () => {
+      if (mine() && !record.over) record.failed = true
+    })
+  }
+  for (const way of ['onload', 'onreadystatechange']) {
+    const handler = request[way]
+    if (typeof handler !== 'function') continue
+    ways[way] = function (event) {
+      // Only the end of it counts: earlier states of a request carry no answer.
+      if (mine() && (way === 'onload' || this.readyState === 4)) {
+        // Told already, by this script: what the runtime still delivers of that end is not the editor's twice.
+        if (handed[way]) return
+        heard[way] = true
+      }
+      return handler.call(this, event)
+    }
+    request[way] = ways[way]
+  }
+  record.by = Object.keys(ways).join('+')
+  request.addEventListener('loadend', () => {
+    if (mine()) settle(record)
+  })
+}
+
+// The ways of being told that the editor set on a request and has not heard by; one set after this
+// script sent the request is not this script's to call.
+function unheardOf(record) {
+  const { request, ways, heard } = record
+  return Object.keys(ways).filter((way) => !heard[way] && request[way] === ways[way])
+}
+
+// The end of a request as its request object has it: noted, and passed on to the editor if it was not.
+function settle(record) {
+  const { request, noted, name } = record
+  record.over = true
+  record.state = 4
+  record.status = request.status
+  record.told = Object.keys(record.ways)
+    .filter((way) => record.heard[way])
+    .join('+')
+  if (noted) {
+    note(`${request.status === 200 ? 'had' : `failed ${request.status}`} ${name} after ${Math.round(performance.now() - record.at)} ms`)
+  }
+  if (request.status === 200 && unheardOf(record).length) tellOfTheEnd(record)
+}
+
+// The end of a request that reached the request object without being passed on to the editor.
+function tellOfTheEnd(record) {
+  const { request } = record
+  note(`the end of ${record.name} came to its request, but the editor was not told of it: it is told now`)
+  for (const way of unheardOf(record)) {
+    request[way](typeof ProgressEvent === 'function' ? new ProgressEvent(way === 'onload' ? 'load' : 'readystatechange') : { type: 'readystatechange' })
+    // From now on a telling of the same end that the runtime still delivers is not passed on twice.
+    record.handed[way] = true
+  }
+}
+
+// A request of the opening that may be asked again: reading only, one the editor waits to be told of by
+// onload, and not more often than said above.
+function mayAskAgain(record) {
+  const { spec, ways } = record
+  return spec.method === 'GET' && Boolean(ways.onload) && !ways.onreadystatechange && record.asks <= ASK_AGAIN_TIMES
+}
+
+function askAgain(record) {
+  const { request, spec } = record
+  note(`no answer to ${record.name} for ${Math.round((performance.now() - record.at) / 1000)} seconds: it is asked again`)
+  record.over = true
+  request.bootAsks = record.asks + 1
+  // The way the editor asks, on the same request object, so that what it set on it stands (its ways of
+  // being told, the kind of answer it expects); what it asked of the request is asked again.
+  XMLHttpRequest.prototype.open.call(request, spec.method, spec.url, ...spec.rest)
+  for (const [header, value] of spec.headers) XMLHttpRequest.prototype.setRequestHeader.call(request, header, value)
+  if (spec.mime !== undefined) XMLHttpRequest.prototype.overrideMimeType.call(request, spec.mime)
+  XMLHttpRequest.prototype.send.call(request, record.body)
+}
+
+// The requests still out, looked at until the document is ready. A look that comes long after the one
+// before it (the page was busy) says nothing about a request: the next one does.
+let lookedAt = 0
+const look = setInterval(() => {
+  if (documentReady) return clearInterval(look)
+  const now = performance.now()
+  const late = now - lookedAt > 1000
+  lookedAt = now
+  if (late) return
+  for (const record of requests) {
+    const request = record.request
+    if (record.over || request.bootTurn !== record.turn) continue
+    if (record.failed) {
+      record.over = true
+      continue
+    }
+    record.state = request.readyState
+    // Done without its end having been passed on (the loadend listener did that where it ran).
+    if (record.state === 4) settle(record)
+    else if (now - record.at >= ASK_AGAIN_AFTER && mayAskAgain(record)) askAgain(record)
+  }
+}, LOOK_EVERY)
 
 // The document is given back before the window goes on from it: the backend forgets this window, and the
 // session of the document ends with its last window — the next window to open the document waits for the
@@ -193,6 +338,12 @@ function watchTheOpening() {
     if (modified || (api && typeof api.isDocumentModified === 'function' && api.isDocumentModified())) return
     if (![...document.querySelectorAll('.asc-loadmask')].some(shown) || [...document.querySelectorAll('.asc-window')].some(shown)) return
     note('still at its loading picture 45 seconds after the editor took the document: the opening is started again')
+    note(`requests still out: ${JSON.stringify(
+      requests
+        .filter((record) => !record.over)
+        .slice(-6)
+        .map((record) => [record.name.slice(-24), record.state, record.by, record.asks]),
+    )}`)
     try {
       localStorage.setItem(`${RESTARTED}:${documentId}`, JSON.stringify(timeline.slice(-60)))
     } catch {

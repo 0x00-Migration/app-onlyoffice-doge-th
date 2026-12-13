@@ -124,6 +124,12 @@ export async function editorReady(editor: AppWindow): Promise<void> {
   // Said in the run's log: the opening was one that had to be begun again.
   const before = await editor.evaluate<string | null>(OPENING_BEFORE).catch(() => null)
   if (before) console.log(`[opening] begun again after it stayed at the loading picture; what went before: ${before}`)
+  // Said in the run's log too: requests that ended without the editor being told of them, which the start
+  // script told it of, and requests it had to ask for again (boot.js).
+  const mended = await editor
+    .evaluate<string | null>("JSON.stringify([(window.__bootTimeline || []).filter((line) => /it is told now/.test(line)).length, (window.__bootTimeline || []).filter((line) => /it is asked again/.test(line)).length])")
+    .catch(() => null)
+  if (mended && mended !== '[0,0]') console.log(`[opening] requests the start script told the editor of, and asked for again: ${mended}`)
   await pause(800)
 }
 
