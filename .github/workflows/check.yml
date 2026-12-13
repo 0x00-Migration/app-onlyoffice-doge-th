@@ -73,13 +73,16 @@ jobs:
               e2e/ui.e2e.ts
               e2e/editor-menu.e2e.ts
               e2e/open-window.e2e.ts
-            # The editor's scripts in their order and at any speed (startup-scripts), the open message
-            # retried through a long stall (startup-long-stall), then the list page in one window.
+            # The open message retried when it was lost (startup-retry) and through a long stall
+            # (startup-long-stall), the editor's scripts in their order and at any speed
+            # (startup-scripts), a document whose fonts come late (startup-slow-fonts), then the list page
+            # in one window.
             standalone: >-
               e2e/responsive.e2e.ts
               e2e/startup-retry.e2e.ts
               e2e/startup-long-stall.e2e.ts
               e2e/startup-scripts.e2e.ts
+              e2e/startup-slow-fonts.e2e.ts
               e2e/recovery.e2e.ts
           - name: the list and the editors' everyday actions, English
             group: en-more

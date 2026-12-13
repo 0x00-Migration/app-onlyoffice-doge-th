@@ -100,19 +100,44 @@ function tellEditor(command, data) {
   window.postMessage(JSON.stringify({ command, data }), location.origin)
 }
 
+// Whether the editor has taken the document it was asked for (noteWhenTheEditorTakesTheDocument).
+let documentTaken = false
+
+// Each editor's own code tells its engine what the document is (asc_setDocInfo) as it takes the open
+// command. The engine's classes are told of it here, whichever their names are in the three editors.
+function noteWhenTheEditorTakesTheDocument() {
+  for (const value of Object.values(window.Asc || {})) {
+    const proto = typeof value === 'function' ? value.prototype : null
+    const set = proto && proto.asc_setDocInfo
+    if (typeof set !== 'function' || set.noted) continue
+    const noted = function (...args) {
+      documentTaken = true
+      return set.apply(this, args)
+    }
+    noted.noted = true
+    proto.asc_setDocInfo = noted
+  }
+}
+
 // The document is given to the editor once the editor has announced itself and the document is at hand.
 function openInEditor() {
   if (!editorReady || !editorConfig || documentOpened) return
   documentOpened = true
+  noteWhenTheEditorTakesTheDocument()
   tellEditor('init', { config: editorConfig })
   tellEditor('openDocument', { doc: docPayload })
   scheduleOpenRetry()
 }
 
 // A runtime message can very occasionally be lost before the editor has installed its own listener.
-// Until the document is ready the user cannot have edited it, so repeating the same init/open is safe.
-// Keep trying for a while: on a slow machine the editor's scripts take a while to load, and the message
-// that opens the document only lands once that has happened. Give up only after a minute and a half.
+// Until the document is ready the user cannot have edited it, so the same init/open is repeated while the
+// editor has not taken the document: on a slow machine the editor's scripts take a while to load, and the
+// message that opens the document only lands once that has happened. Once the editor has taken the
+// document it is left alone, however long the loading takes: the editor's init is not made to be run a
+// second time. A second one while the document was still loading made the spreadsheet editor fail with
+// "an error has occurred while opening the file" and kept the other two at their loading picture for
+// good — on a slow machine, where the loading outlasted the first retry. Give up only after a minute and
+// a half, and then only with a word to the user.
 const OPEN_RETRY_LIMIT = 12
 function scheduleOpenRetry() {
   if (openRetryTimer) clearTimeout(openRetryTimer)
@@ -123,8 +148,10 @@ function scheduleOpenRetry() {
       return
     }
     openRetryCount++
-    tellEditor('init', { config: editorConfig })
-    tellEditor('openDocument', { doc: docPayload })
+    if (!documentTaken) {
+      tellEditor('init', { config: editorConfig })
+      tellEditor('openDocument', { doc: docPayload })
+    }
     scheduleOpenRetry()
   }, 8000)
 }

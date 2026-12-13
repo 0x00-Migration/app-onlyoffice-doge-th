@@ -125,9 +125,13 @@ assistance — see README, "AI tools"):
    are awaited, and completion is matched to the editing session key and force-save generation after the
    file reaches the store — not to another editor's save or merely the editor's modified flag
    (public/edit/boot.js, public/documents.js, src/backend/docservice.ts, sessions.ts, shell-routes.ts).
- - Editor startup retries the same init/openDocument messages until the document is ready (bounded by
-   about 96 s), only while the document is not ready and cannot yet have user edits, and reports a timeout
-   instead of leaving Loading forever. A session in which no editor ever loaded the document is settled as
+ - Editor startup retries the same init/openDocument messages while the editor has not taken the
+   document (bounded by about 96 s), only while the document is not ready and cannot yet have user
+   edits, and reports a timeout instead of leaving Loading forever. The editor is left alone from the
+   moment its own code tells its engine what the document is (asc_setDocInfo): a second init while it
+   was still loading its fonts made the spreadsheet editor fail with "an error has occurred while
+   opening the file" and kept the other two at their loading picture (public/edit/boot.js;
+   e2e/startup-slow-fonts.e2e.ts). A session in which no editor ever loaded the document is settled as
    clean on that timeout too (public/edit/boot.js, src/backend/sessions.ts).
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
@@ -160,7 +164,8 @@ assistance — see README, "AI tools"):
    the 下载为 of all three editors makes, the document editor's HTML page and the presentation
    editor's answer for a video and an animation, a chart's data in a document and a presentation and
    a chart in a spreadsheet, the whole gallery of the chart's styles in all three editors, the column
-   letters of a sheet after its view was scrolled, the slideshow,
+   letters of a sheet after its view was scrolled, a document of each editor whose fonts arrive after
+   the start script's retry was due, the slideshow,
    text imports, the list in both languages, a click into a
    dialog's text field, a document arriving
    by an open-file request, and the Manager's list/read actions; tools/store-race.test.ts and tools/window-notes.test.ts cover the
