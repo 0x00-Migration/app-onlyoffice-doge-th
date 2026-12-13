@@ -246,20 +246,36 @@ const look = setInterval(() => {
   }
 }, LOOK_EVERY)
 
-// The editor's connection to the document service: a WebSocket made by the editor's own client, on which
-// it is told by handlers it sets as properties, as with its requests. Those are wrapped and kept as the
-// ways of being told of a request are, and an event of the connection that reaches the page without the
-// editor's way of being told of it having run is passed on by this script. A save asked for while the
-// editor still had changes to send was seen — on the Linux CI, and once on macOS — to end after the
-// changes had been sent: the document service's answer had reached the page without the editor, which
-// went on waiting for it, so that nothing was saved again in that window. What is said over the
-// connection of a save is said to the page's console too.
+// A save the user asks for (the Save button, Ctrl+S), and what this script does so that the file is
+// written every time. The editor sends what is typed to the document service first, and asks it to
+// write the file only once the service has taken the changes. Two things of the editor's own came
+// between that and the file:
+//  - it sends what is typed to the service by itself two seconds after the last keystroke (that is
+//    upstream's autosave, set by the editors' app code), and a file is not written for it. A save asked
+//    for while that is under way is not started at all: the editor's save says it started nothing, goes
+//    on waiting for the service, and reports the document as not modified — while the file is without
+//    the last of what was typed. It was seen on the Linux CI (a save in a presentation, asked for three
+//    milliseconds after the editor's own sending began) and on macOS.
+//  - the service stamps each taking of changes with the time in whole seconds, and the editor asks for
+//    the file to be written only when that stamp is later than the one of the last writing. Two saves
+//    with typing between them, in one second: the second takes the changes and writes nothing.
+// So: a save the editor did not start, with changes still to send, is asked for again as soon as the
+// editor has sent them. And a save after which the service does not say that it wrote the file within
+// SAVE_WRITTEN_WITHIN is completed by the backend's own save — the one closing a window goes by, which
+// has every editor hand in what it holds and has the service write the file from what it has.
+// What is said of a save is kept in the story of the window.
+
+// The editor's connection to the document service: a WebSocket made by the editor's own client. It is
+// only listened to here: for what is said of a save, and, while the document opens, for every message
+// both ways, in the story of the window. An opening was seen on the Linux CI to take its document and
+// then to do nothing for good, twice in one window, and what the editor was waiting for was not in the
+// story: it asked for nothing more.
 {
   const Native = window.WebSocket
   if (typeof Native === 'function') {
     const made = function (url, protocols) {
       const socket = protocols === undefined ? new Native(url) : new Native(url, protocols)
-      watchSocket(socket)
+      listenToTheService(socket)
       return socket
     }
     made.prototype = Native.prototype
@@ -267,60 +283,171 @@ const look = setInterval(() => {
     try {
       window.WebSocket = made
     } catch {
-      // The connection is made without this script's watching, as it always was.
+      // The connection is made without this script's listening, as it always was.
     }
   }
 }
 
-function saidOfSave(data, way) {
-  if (typeof data !== 'string') return
+// The kind of a message said over the connection (what its "type" says), '' where it says none.
+function messageKind(data) {
+  if (typeof data !== 'string') return ''
   const found = /"type":"([A-Za-z]+)"/.exec(data)
-  if (found && /save/i.test(found[1])) console.log(`[boot] ${way === 'in' ? 'the document service said' : 'asked the document service'}: ${found[1]}`)
+  return found ? found[1] : ''
 }
 
-const SOCKET_WAYS = [['onopen', 'open'], ['onclose', 'close'], ['onmessage', 'message'], ['onerror', 'error']]
+// Whether a message of a kind belongs in the story once the document is open: those of a save do.
+function toldOfTheKind(kind) {
+  return /save/i.test(kind)
+}
 
-function watchSocket(socket) {
-  // How often each of the editor's ways of being told has run, and the event this script passed on by it.
-  const ran = {}
-  const passed = {}
-  const ways = {}
+function listenToTheService(socket) {
+  // What the editor asks the service is passed on as it is, and noted.
   const send = socket.send
   socket.send = function (data) {
-    saidOfSave(data, 'out')
+    const kind = messageKind(data)
+    if (kind && (!documentReady || toldOfTheKind(kind))) saidOfConnection(`asked the document service ${kind}`)
     return send.call(this, data)
   }
-  for (const [way, type] of SOCKET_WAYS) {
-    ran[way] = 0
-    socket.addEventListener(type, (event) => {
-      const before = ran[way]
-      if (type === 'message') saidOfSave(event.data, 'in')
-      // Looked at when this event's dispatch is over: the editor is told of an event in that dispatch.
-      Promise.resolve().then(() => {
-        if (ran[way] !== before || !ways[way] || socket[way] !== ways[way]) return
-        ways[way].call(socket, event)
-        // From now on the event's own dispatch, if the runtime still makes it, is not the editor's twice.
-        passed[way] = event
-      })
-    })
+  socket.addEventListener('message', (event) => heardFromTheService(event.data))
+}
+
+// A message of the service as Socket.IO carries it: an array whose first item is the name of the event
+// and whose second is what it says.
+function serviceMessage(data, kind) {
+  if (typeof data !== 'string' || data.indexOf(`"type":"${kind}"`) < 0) return null
+  const start = data.indexOf('[')
+  if (start < 0) return null
+  try {
+    const packet = JSON.parse(data.slice(start))
+    return Array.isArray(packet) && packet[1] && typeof packet[1] === 'object' ? packet[1] : null
+  } catch {
+    return null
   }
-  // The editor sets its ways of being told as it makes the socket; they are wrapped once it has.
-  Promise.resolve().then(() => {
-    for (const [way] of SOCKET_WAYS) {
-      const handler = socket[way]
-      if (typeof handler !== 'function') continue
-      ways[way] = function (event) {
-        // Passed on already, by this script, for this very event: the editor is not told of it twice.
-        if (passed[way] && event === passed[way]) {
-          passed[way] = null
-          return
-        }
-        ran[way]++
-        return handler.call(this, event)
+}
+
+// When the document service last said that it wrote the file (its "forceSave" after the writing).
+let fileWrittenAt = -1
+
+function saidOfConnection(line) {
+  console.log(`[boot] ${line}`)
+  note(line)
+}
+
+function heardFromTheService(data) {
+  const kind = messageKind(data)
+  if (!kind || (documentReady && !toldOfTheKind(kind))) return
+  saidOfConnection(`the document service said ${kind}`)
+  if (kind !== 'forceSave') return
+  const message = serviceMessage(data, kind)
+  if (message && message.success === true) fileWrittenAt = performance.now()
+}
+
+// How long after a save was asked for the file may be written by the editor's own save; then the
+// backend's is asked for. A slow writing (a big document, a loaded machine) is no harm then: the backend
+// waits for the writing that is under way.
+const SAVE_WRITTEN_WITHIN = 4000
+// When the user last asked to save; 0 when none is waiting for its file.
+let saveAskedAt = 0
+// The editor did not start the save asked for: it was sending what was typed. It is asked for again
+// once the editor has sent it.
+let saveAskedAgain = false
+let saveWatch = null
+// Whether a save is being asked for by this script (saveNow, and the asking again above): those are
+// looked after by what asked for them.
+let saveAskedByScript = false
+
+function watchUserSaves() {
+  // The editor of a chart's data has no file.
+  if (chartId) return
+  const api = window.Asc && window.Asc.editor
+  if (!api || api.__userSavesWatched || typeof api.asc_Save !== 'function') return
+  api.__userSavesWatched = true
+  const save = api.asc_Save
+  // The editor's save is one function with two names: "asc_Save", by which the editors' app code asks
+  // for it (the Save button, the File menu), and the editor's own name, by which Ctrl+S is answered (the
+  // editor's own doing) and by which it sends what is typed by itself — that is a save with true for its
+  // first argument. Both are wrapped, and a save with true is left alone.
+  const watched = function (...args) {
+    if (saveAskedByScript || args[0]) return save.apply(this, args)
+    saveAskedAt = performance.now()
+    note('save asked for by the user')
+    // Said by the editor's save: whether it started to send what is typed.
+    const started = save.apply(this, args)
+    const toSend = typeof this.isDocumentModified === 'function' && this.isDocumentModified()
+    saveAskedAgain = !started && toSend
+    if (saveAskedAgain) note('the editor was sending what was typed, so it did not start this save: it is asked for again')
+    if (started || saveAskedAgain) watchTheSave(api, save)
+    return started
+  }
+  for (let object = api; object && object !== Object.prototype; object = Object.getPrototypeOf(object)) {
+    for (const name of Object.getOwnPropertyNames(object)) {
+      const own = Object.getOwnPropertyDescriptor(object, name)
+      if (!own || own.value !== save) continue
+      try {
+        object[name] = watched
+      } catch {
+        // This name keeps the editor's own function: the other name is asked for too.
       }
-      socket[way] = ways[way]
     }
-  })
+  }
+}
+
+function watchTheSave(api, save) {
+  if (saveWatch) return
+  saveWatch = setInterval(() => lookAfterTheSave(api, save), 100)
+}
+
+// While the backend is writing the file for a save, that is waited for and not asked for twice.
+let saveByBackend = false
+
+async function lookAfterTheSave(api, save) {
+  if (saveByBackend) return
+  const awaited = saveAskedAt
+  if (fileWrittenAt >= awaited) {
+    note(`the file was written ${Math.round((performance.now() - saveAskedAt) / 100) / 10} seconds after the save was asked for`)
+    return stopWatchingTheSave()
+  }
+  const toSend = typeof api.isDocumentModified === 'function' && api.isDocumentModified()
+  if (saveAskedAgain && !toSend) {
+    saveAskedAgain = false
+    note('the editor has sent what was typed: the save is asked for again now')
+    try {
+      save.call(api)
+    } catch (error) {
+      note(`asking for the save again failed: ${String(error).slice(0, 120)}`)
+    }
+    return
+  }
+  // The editor is still sending what was typed: what was asked for is asked for again when it has, and
+  // the file with it — unless that takes longer than any sending should.
+  if (saveAskedAgain && performance.now() - awaited < 60000) return
+  if (performance.now() - awaited < SAVE_WRITTEN_WITHIN) return
+  note(`${Math.round((performance.now() - saveAskedAt) / 1000)} seconds after the save was asked for the file is not written: the backend is asked to write it`)
+  saveByBackend = true
+  try {
+    const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/save`, { method: 'POST' })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`)
+    note('the backend had the file written')
+    // A save asked for meanwhile is waited for by its own: it may hold more than this writing wrote.
+    if (saveAskedAt === awaited) {
+      fileWrittenAt = performance.now()
+      stopWatchingTheSave()
+    }
+  } catch (error) {
+    note(`the backend could not write the file: ${String(error).slice(0, 120)}`)
+    say(errorText(t('保存失败', 'Saving failed'), error))
+    if (saveAskedAt === awaited) stopWatchingTheSave()
+  } finally {
+    saveByBackend = false
+  }
+}
+
+function stopWatchingTheSave() {
+  clearInterval(saveWatch)
+  saveWatch = null
+  saveAskedAt = 0
+  saveAskedAgain = false
 }
 
 // The document is given back before the window goes on from it: the backend forgets this window, and the
@@ -1370,7 +1497,14 @@ function saveNow() {
   // writes the document's file and then reports back.
   dirty = true
   const api = window.Asc && window.Asc.editor
-  if (api && typeof api.asc_Save === 'function') api.asc_Save()
+  if (api && typeof api.asc_Save === 'function') {
+    saveAskedByScript = true
+    try {
+      api.asc_Save()
+    } finally {
+      saveAskedByScript = false
+    }
+  }
 }
 
 // The editor of a chart's data has opened its empty sheet. The chart's data goes into it the way the
@@ -1631,6 +1765,7 @@ function onMessage(event) {
         break
       }
       protectUnsavedClose()
+      watchUserSaves()
       say('')
       redrawIcons()
       watchToolbarTabs()
