@@ -66,6 +66,19 @@ const COLUMN_LETTERS = `(() => {
   return out
 })()`
 
+/** The letters of the header are those of open once the sheet has been made whole again: the start script
+ *  repaints the sheet a moment after the view has come back (watchGridScrolls in boot.js), and what the
+ *  engine draws last can hold part of the old view until then. Waited for; if they are not those of open in
+ *  the end, what the watch did is said. */
+async function theLettersSettle(editor: any, atOpen: string, why: string): Promise<void> {
+  try {
+    await expect.poll(async () => (await editor.evaluate<string>(COLUMN_LETTERS)) === atOpen, { timeout: 8000 }).toBe(true)
+  } catch (error) {
+    const trail = await editor.evaluate<string>('JSON.stringify(window.__gridRepaints || [])').catch(() => '[]')
+    throw new Error(`${why}. What the watch of the grid did, oldest first: ${trail}`)
+  }
+}
+
 test('视图滚动又回来之后，列号行和打开时一模一样', async ({ acde }) => {
   const list = await openList(acde)
   const editor = await createAndOpen(acde, list, '#new-xlsx', '新表格.xlsx')
@@ -92,8 +105,7 @@ test('视图滚动又回来之后，列号行和打开时一模一样', async ({
   await goToCell(editor, 'A1')
   await editor.focus()
   await pressKeys(editor, 'ctrl+home')
-  await pause(1200)
-  expect(await editor.evaluate<string>(COLUMN_LETTERS), '回到左上角后，列号行和打开时一样').toBe(atOpen)
+  await theLettersSettle(editor, atOpen, '回到左上角后，列号行和打开时一样')
 
   // What was typed is in its own cell.
   await goToCell(editor, 'A60')
@@ -105,6 +117,5 @@ test('视图滚动又回来之后，列号行和打开时一模一样', async ({
   await goToCell(editor, 'A1')
   await editor.focus()
   await pressKeys(editor, 'ctrl+home')
-  await pause(1200)
-  expect(await editor.evaluate<string>(COLUMN_LETTERS), '名称框往返之后，列号行和打开时一样').toBe(atOpen)
+  await theLettersSettle(editor, atOpen, '名称框往返之后，列号行和打开时一样')
 }, { timeout: 240_000 })

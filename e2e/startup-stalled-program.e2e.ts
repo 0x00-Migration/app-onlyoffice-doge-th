@@ -10,7 +10,7 @@
 // while it comes).
 import { statSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
-import { editorReady, openedInListWindow } from './helpers.ts'
+import { editorReady, openedInListWindowOnce } from './helpers.ts'
 
 const AGAIN = "window.__again = new URLSearchParams(location.search).get('again') === '1'"
 
@@ -53,7 +53,7 @@ const taken = new RegExp(`^the program fonts\\.wasm is taken whole, ${SIZE} byte
 for (const kind of ['docx', 'pptx', 'xlsx'] as const) {
   for (const [way, [held, said, ended]] of Object.entries(HELD)) {
     test(`a ${kind} is opened although the font engine's program ${way} the first time it is asked for`, async ({ acde, app }) => {
-      const editor = await openedInListWindow(acde, app, kind, asked(held))
+      const editor = await openedInListWindowOnce(acde, app, kind, asked(held))
       await editorReady(editor)
       expect(await editor.evaluate<string>('JSON.stringify(window.__again)'), 'the opening was not begun again').toBe('false')
       expect(await editor.evaluate<string>('JSON.stringify(window.__program)'), 'the program was asked for twice, and answered the second time').toBe('{"held":1,"passed":1}')
@@ -72,7 +72,7 @@ for (const kind of ['docx', 'pptx', 'xlsx'] as const) {
 
   test(`the font engine's program of a ${kind} is taken whole and once when nothing is done to it`, async ({ acde, app }) => {
     // Nothing is done to this page's asking for the program: it is only counted.
-    const editor = await openedInListWindow(acde, app, kind, asked(null))
+    const editor = await openedInListWindowOnce(acde, app, kind, asked(null))
     await editorReady(editor)
     expect(await editor.evaluate<string>('JSON.stringify(window.__program)'), 'the program was asked for once').toBe('{"held":0,"passed":1}')
     const lines = JSON.parse(await editor.evaluate<string>(SAID)) as string[]

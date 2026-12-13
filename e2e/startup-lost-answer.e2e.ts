@@ -7,7 +7,7 @@
 // is not let through to the editor — and the document must still open, without the opening being begun
 // again. A request that is not answered at all is startup-silent-answer.e2e.ts.
 import { expect, test } from 'acdev/test'
-import { clickAt, editorReady, goToCell, openedInListWindow, pressKeys, readCell, selectedText } from './helpers.ts'
+import { clickAt, editorReady, goToCell, openedInListWindowOnce, pressKeys, readCell, selectedText } from './helpers.ts'
 
 // Keeps the end of the document's and of the fonts' requests from the editor. An opening that the start
 // script began again (it comes back with `again=1` in the address, boot.js) has them as always, so that a
@@ -34,7 +34,7 @@ const HOOK = `(() => {
 
 /** A new document of which the editor is not told of the end of any request that matters, opened all the same. */
 async function openedWithoutBeingTold(acde: any, app: any, kind: 'docx' | 'xlsx' | 'pptx'): Promise<any> {
-  const list = await openedInListWindow(acde, app, kind, HOOK)
+  const list = await openedInListWindowOnce(acde, app, kind, HOOK)
   await editorReady(list)
   expect(await list.evaluate<string>('JSON.stringify(window.__again)'), 'the opening was not begun again').toBe('false')
   expect(await list.evaluate<number>('window.__lostTellings'), 'the editor was not told of its requests by their events').toBeGreaterThan(0)

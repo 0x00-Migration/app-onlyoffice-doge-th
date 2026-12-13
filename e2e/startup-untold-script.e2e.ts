@@ -9,7 +9,7 @@
 // not (public/edit/boot.js). Here the runtime is kept from the handler of sdk-all.js: the script comes
 // and is run, and nobody tells the editor.
 import { expect, test } from 'acdev/test'
-import { editorReady, openedInListWindow } from './helpers.ts'
+import { editorReady, openedInListWindowOnce } from './helpers.ts'
 
 const AGAIN = "window.__again = new URLSearchParams(location.search).get('again') === '1'"
 
@@ -41,7 +41,7 @@ const SAID = "JSON.stringify((window.__bootTimeline || []).filter((line) => /edi
 
 for (const kind of ['docx', 'pptx', 'xlsx'] as const) {
   test(`a ${kind} is opened although the editor is not told that its own engine script has come`, async ({ acde, app }) => {
-    const editor = await openedInListWindow(acde, app, kind, UNTOLD)
+    const editor = await openedInListWindowOnce(acde, app, kind, UNTOLD)
     await editorReady(editor)
     expect(await editor.evaluate<string>('JSON.stringify(window.__again)'), 'the opening was not begun again').toBe('false')
     expect(await editor.evaluate<number>('window.__scriptKept'), 'the handler of sdk-all.js was kept from the runtime').toBe(1)
@@ -62,7 +62,7 @@ for (const kind of ['docx', 'pptx', 'xlsx'] as const) {
 
   test(`each script the editor of a ${kind} loads by itself is told of it once when nothing is done`, async ({ acde, app }) => {
     // Nothing is done to this page: its scripts are asked for and come as they always do.
-    const editor = await openedInListWindow(acde, app, kind, 'window.__nothingDone = true')
+    const editor = await openedInListWindowOnce(acde, app, kind, 'window.__nothingDone = true')
     await editorReady(editor)
     const lines = JSON.parse(await editor.evaluate<string>(SAID)) as string[]
     console.log(`[script] ${kind}, as always: ${lines.join(' | ')}`)

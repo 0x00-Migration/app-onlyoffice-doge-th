@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { clickAt, clickElement, CREATED, editorReady, NEW_SLIDES, openList, OPEN, pause, pressKeys, savedFile, toolbarIconButton } from './helpers.ts'
+import { clickAt, clickElement, CREATED, editorReady, NEW_SLIDES, openList, OPEN, pause, pressKeys, RESIZED, savedFile, toolbarIconButton } from './helpers.ts'
 
 // Copy positions of slide-sized images onto the view canvas, as the engine draws them. Installed as
 // an init script, so the first draw of the opened editor is captured too.
@@ -115,7 +115,7 @@ test('the current slide keeps its title visible across slide changes', async ({ 
   mkdirSync(`${home}/frames`, { recursive: true })
   const win = await openList(acde, app)
   // A desktop run keeps the app's own window size (1280x860); a standalone run is set here.
-  if (app) await win.resize(1280, 800)
+  if (app) await win.resize(1280, 800, RESIZED)
   await win.addInitScript(HOOK)
   await win.locator('#new-pptx').click()
   await expect(win.locator('#status')).toHaveText(`${CREATED} ${NEW_SLIDES}`, { timeout: 30_000 })
@@ -274,10 +274,10 @@ test('the current slide keeps its title visible across slide changes', async ({ 
   expect(deleted.count).toBe(3)
 
   // A smaller window: the fit zoom re-fits and shows the whole slide again.
-  await editor.resize(1024, 700)
+  await editor.resize(1024, 700, RESIZED)
   await expectTitleVisible(editor, '10-resized')
   await expectSlideFits(editor, '11-resized-fits')
-  await editor.resize(1280, 800)
+  await editor.resize(1280, 800, RESIZED)
   await expectSlideFits(editor, '12-resized-back')
 
   // Zoom out and in from the status bar; at the zoomed-in size the slide is taller than the view

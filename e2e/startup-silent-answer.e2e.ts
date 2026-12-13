@@ -7,7 +7,7 @@
 // edit/boot.js): one that is not answered for four seconds is asked again on the same request object,
 // twice at most; one that is done without the editor having been told is told of.
 import { expect, test } from 'acdev/test'
-import { clickAt, editorReady, goToCell, openedInListWindow, pressKeys, readCell, selectedText } from './helpers.ts'
+import { clickAt, editorReady, goToCell, openedInListWindowOnce, pressKeys, readCell, selectedText } from './helpers.ts'
 
 const AGAIN = "window.__again = new URLSearchParams(location.search).get('again') === '1'"
 
@@ -53,7 +53,7 @@ const UNTOLD = `(() => {
 })()`
 
 test('a document is opened although the first font asked for is never answered the first time', async ({ acde, app }) => {
-  const editor = await openedInListWindow(acde, app, 'docx', UNSWERED)
+  const editor = await openedInListWindowOnce(acde, app, 'docx', UNSWERED)
   await editorReady(editor)
   expect(await editor.evaluate<string>('JSON.stringify(window.__again)'), 'the opening was not begun again').toBe('false')
   expect(await editor.evaluate<number>('window.__neverSent'), 'a font was asked for and not sent').toBe(1)
@@ -69,7 +69,7 @@ test('a document is opened although the first font asked for is never answered t
 }, { timeout: 240_000 })
 
 test('a spreadsheet is opened although no end of its requests is ever passed on to the editor', async ({ acde, app }) => {
-  const editor = await openedInListWindow(acde, app, 'xlsx', UNTOLD)
+  const editor = await openedInListWindowOnce(acde, app, 'xlsx', UNTOLD)
   await editorReady(editor)
   expect(await editor.evaluate<string>('JSON.stringify(window.__again)'), 'the opening was not begun again').toBe('false')
   expect(await editor.evaluate<number>('window.__endsKept'), 'ends of requests came and were kept from the editor').toBeGreaterThan(0)

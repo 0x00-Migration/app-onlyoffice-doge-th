@@ -6,12 +6,13 @@
 // (public/edit/modules.js). Here the first asking of one script is never answered: nothing comes of
 // it, and it is not cut off either.
 import { expect, test } from 'acdev/test'
-import { editorReady, openedInListWindow } from './helpers.ts'
+import { editorReady, openedInListWindowOnce } from './helpers.ts'
 
 const PROGRESS = 'window.__editorScripts ? ({ asked: window.__editorScripts.asked, run: window.__editorScripts.run, retried: window.__editorScripts.retried, failed: window.__editorScripts.failed }) : null'
 
 // The first asking of the editor's BaseView.js is never answered. Every later asking is as always.
 const NEVER_ANSWERED = `(() => {
+  window.__again = new URLSearchParams(location.search).get('again') === '1'
   let held = false
   const originalFetch = window.fetch
   window.fetch = function (input, init) {
@@ -31,13 +32,14 @@ const OPENED_WITHIN = 45000
 
 for (const kind of ['docx', 'pptx', 'xlsx'] as const) {
   test(`a ${kind} is opened although the first asking for one of the editor's scripts is never answered`, async ({ acde, app }) => {
-    const began = Date.now()
-    const editor = await openedInListWindow(acde, app, kind, NEVER_ANSWERED)
+    const editor = await openedInListWindowOnce(acde, app, kind, NEVER_ANSWERED)
     await editorReady(editor)
-    const took = Date.now() - began
+    // Counted on the page the document was opened in, from that page's start: an opening that the start
+    // script began again, and the helper then began afresh, is not in it.
+    const took = await editor.evaluate<number>('Math.round(performance.now())')
     const progress = await editor.evaluate<any>(PROGRESS)
     const held = await editor.evaluate<string>('String(window.__heldScript)')
-    console.log(`[unanswered] ${kind}: ready ${took} ms after the window was asked for; held ${held}; asked again ${JSON.stringify(progress.retried)}`)
+    console.log(`[unanswered] ${kind}: ready ${took} ms after its page began; held ${held}; asked again ${JSON.stringify(progress.retried)}`)
     expect(held, 'the script was held').toContain('BaseView.js')
     expect(progress.failed).toBeNull()
     expect(progress.retried.filter((url: string) => /BaseView\.js$/.test(url)).length, 'asked again while nothing came').toBe(1)

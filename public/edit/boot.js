@@ -1498,10 +1498,16 @@ function watchGridRepaints() {
 // The engine says nothing about a scroll of the sheet, whichever way it was asked for — a key, the name box,
 // typing on past the edge of the view, a dialog that takes the view to a cell. A scroll always moves the row
 // numbers and the column letters, and little else moves more than one of them (choosing another cell marks
-// that one). So, whenever the engine has stopped drawing, the numbers and the letters are compared with what
-// they were; when many have moved, the sheet is repainted whole (see repaintGrid). This cures a part of the
-// old view staying on the canvas: after typing past the edge of the view and coming back, the last columns in
-// view kept the letters and the contents they had before.
+// that one). So, whenever the engine has stopped drawing, the numbers and the letters are compared with
+// what they were when the sheet was last whole; when they differ, the sheet is repainted whole (see
+// repaintGrid). This cures a part of the old view staying on the canvas: after typing past the edge of the
+// view and coming back, the last columns in view kept the letters and the contents they had before.
+// The measure is what the sheet was made to be by a scroll's repaint, not what it was the time before
+// (a strip of the old view that the engine draws late was, taken as the next measure, there for good: it
+// was seen on macOS, the last two columns of the header keeping the letters of the scrolled view), and not
+// what it was after a follow-up either: taken there, it could hold such a strip, or miss a scroll made
+// in the meantime. And choosing another cell moves none of these pixels — its mark is a colour — so a
+// difference of a letter or two is told from it.
 function watchGridScrolls() {
   const canvas = document.getElementById('ws-canvas')
   const context = canvas && canvas.getContext && canvas.getContext('2d')
@@ -1528,21 +1534,39 @@ function watchGridScrolls() {
       numbers: dark(context.getImageData(0, top, side, canvas.height - top).data),
     }
   }
-  let before = null
+  // What the letters and the numbers were when the sheet was last made whole by a scroll's repaint: taken
+  // at the first look after it, when the engine had stopped drawing after it, and kept through the
+  // repaints that follow it.
+  let whole = null
   let repaintWanted = false
+  // One number or letter is some sixteen of these pixels. Choosing another cell moves none of them, a
+  // scroll eight hundred and more; a strip of the old view at the edge of the sheet, a letter or two.
+  const IS_A_SCROLL = 24
+  // What the watch did, newest last, for a test that is to say why the sheet is as it is.
+  const trail = (window.__gridRepaints = [])
+  const noted = (what) => {
+    trail.push(`${Math.round(performance.now())} ${what}`)
+    if (trail.length > 80) trail.splice(0, trail.length - 80)
+  }
+  const madeWhole = (how, asItWas) => {
+    if (!asItWas) whole = null
+    noted(how)
+    // The window shows the sheet as it is now drawn (see flushGridCanvases).
+    flushGridCanvases()
+  }
   setInterval(() => {
     try {
       if (repaintWanted) {
         if (repaintGrid()) {
           repaintWanted = false
-          before = null
+          madeWhole('repainted')
           // The engine goes on drawing for a moment after the view was moved for it — by the name box, or by a
           // key that took the active cell past the edge of the view — and what it draws last can hold part of
           // the old view again. So the sheet is repainted once more as that drawing comes to an end.
           for (const delay of [500, 1200, 2500]) {
             setTimeout(() => {
               try {
-                if (!repaintWanted && repaintGrid(0)) before = null
+                if (!repaintWanted && repaintGrid(0)) madeWhole('repainted again', true)
               } catch {
                 // Nothing can be done about it here.
               }
@@ -1554,16 +1578,18 @@ function watchGridScrolls() {
       if (!drawnAt || Date.now() - drawnAt < 250) return
       drawnAt = 0
       const now = writing()
-      if (before && before.letters.length === now.letters.length && before.numbers.length === now.numbers.length) {
-        let moved = 0
-        for (const [was, is] of [[before.letters, now.letters], [before.numbers, now.numbers]]) {
-          for (let bit = 0; bit < is.length; bit++) if (was[bit] !== is[bit]) moved++
-        }
-        // One number or letter is some fifteen pixels, and choosing another cell changes two of them at most
-        // (the number of the row that was marked and the one that is); a scroll moves all of those in view.
-        if (moved >= 150) repaintWanted = true
+      if (!whole || whole.letters.length !== now.letters.length || whole.numbers.length !== now.numbers.length) {
+        whole = now
+        return
       }
-      before = now
+      let moved = 0
+      for (const [was, is] of [[whole.letters, now.letters], [whole.numbers, now.numbers]]) {
+        for (let bit = 0; bit < is.length; bit++) if (was[bit] !== is[bit]) moved++
+      }
+      if (moved >= IS_A_SCROLL) {
+        repaintWanted = true
+        noted(`the letters and the numbers differ from the whole sheet in ${moved} pixels: it is repainted`)
+      }
     } catch {
       // Nothing can be done about it here; the repaint asked for by the wheel and the keys remains.
     }

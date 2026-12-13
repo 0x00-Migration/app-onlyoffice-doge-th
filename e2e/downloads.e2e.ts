@@ -54,7 +54,8 @@ test('文档“下载为”的图片：一页的文档得到 JPG 和 PNG 本身�
   // then, on the Linux runtime of CI); the names are.
   expect([...entries].sort()).toEqual(['image1.jpg', 'image2.jpg'])
   expect(await editor.evaluate('window.__picked').then((names: string[]) => names[names.length - 1]), 'an archive is named as one').toBe(ZH_RUN ? '新文档.zip' : 'New document.zip')
-  expect(await editor.evaluate(MESSAGE)).toContain(ZH_RUN ? '（2 张图片）' : '(2 images)')
+  // The file is there a moment before the window says so: waited for, not read at once.
+  await expect.poll(() => editor.evaluate(MESSAGE), { timeout: 15_000 }).toContain(ZH_RUN ? '（2 张图片）' : '(2 images)')
 
   const html = `${home}/网页.html`
   await downloadAs(acde, editor, 'html', html)
@@ -88,7 +89,8 @@ test('演示“下载为”的图片：一张幻灯片得到图片本身，三�
   // The document service makes the slides' images side by side, and which is entered first in the
   // archive is not fixed (on the CI's Linux runtime: the second, the third, then the first). The names are.
   expect([...entries].sort(), 'an image a slide').toEqual(['image1.png', 'image2.png', 'image3.png'])
-  expect(await editor.evaluate(MESSAGE)).toContain(ZH_RUN ? '（3 张图片）' : '(3 images)')
+  // The file is there a moment before the window says so: waited for, not read at once.
+  await expect.poll(() => editor.evaluate(MESSAGE), { timeout: 15_000 }).toContain(ZH_RUN ? '（3 张图片）' : '(3 images)')
 
   for (const format of ['video', 'animation']) {
     await clickElement(editor, "document.getElementById('file')")

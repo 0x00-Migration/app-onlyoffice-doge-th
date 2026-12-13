@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { expect, Png, test } from 'acdev/test'
 import { zipFiles } from '../src/backend/ooxml.ts'
-import { clickAt, clickElement, editorReady, openList, pause, pressKeys, savedFile, toolbarIconButton } from './helpers.ts'
+import { clickAt, clickElement, editorReady, openList, pause, pressKeys, RESIZED, savedFile, toolbarIconButton } from './helpers.ts'
 import { slideRect } from './slide-geometry.ts'
 // The words of the menus and of the dialog it drives are the Chinese editor's: it runs where the run is Chinese.
 import { zhTest } from './helpers.ts'
@@ -51,7 +51,7 @@ zhTest('the slideshow plays from the current slide and the presenter entry is go
   await win.locator('#document-rows button[aria-label="打开 新演示文稿.pptx"]').click()
   await editorReady(win)
   const editor = win
-  await editor.resize(1000, 700)
+  await editor.resize(1000, 700, RESIZED)
   await pause(800)
 
   await typeTitle(editor, '第一页放映标题')
@@ -108,7 +108,7 @@ zhTest('notes and footer typed under the slide survive save and reopen', async (
   await editorReady(win)
   const editor = win
   const id = await editor.evaluate<string>("new URLSearchParams(location.search).get('doc')")
-  await editor.resize(1000, 700)
+  await editor.resize(1000, 700, RESIZED)
   await pause(800)
 
   // Notes: click into the notes area under the slide and type.

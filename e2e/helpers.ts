@@ -152,40 +152,86 @@ export async function editorReady(editor: AppWindow): Promise<void> {
   await pause(800)
 }
 
+// How long a window may take to take the size a test asks of it. The driver waits five seconds, which on a
+// loaded runner (the Linux CI) was now and then not enough — the window did come to its size — and the speed
+// of that is the runtime's, not what these tests test.
+export const RESIZED = { timeout: 30_000 }
+
 const EDITOR_PAGE = { docx: 'documenteditor', xlsx: 'spreadsheeteditor', pptx: 'presentationeditor' } as const
+const NEW_TITLE = { docx: NEW_DOC, xlsx: NEW_SHEET, pptx: NEW_SLIDES } as const
+const SETTLED_COUNT = /^(共 \d+ 个文档|1 document|\d+ documents)$/
+const STATUS_TEXT = "(() => { const status = document.getElementById('status'); return status ? status.textContent : null })()"
+
+/** The document `id` opened in the window the list is in, the way a session with one window opens it (shell.js):
+ *  the editor takes the place of the list, and its Back button leads here. The editor is not waited for. */
+async function openedHere(list: AppWindow, kind: keyof typeof EDITOR_PAGE, id: string): Promise<void> {
+  await list
+    .evaluate(`(async () => {
+      const locale = await fetch('/api/locale').then((response) => response.json()).then((body) => (body && typeof body.locale === 'string' ? body.locale : null)).catch(() => null)
+      const params = new URLSearchParams({ doc: ${JSON.stringify(id)}, frameEditorId: 'editor', parentOrigin: location.origin, lang: locale || navigator.language || 'en', back: '1' })
+      location.href = '/web-apps/apps/${EDITOR_PAGE[kind]}/main/index.html?' + params
+    })()`)
+    .catch(() => {})
+}
 
 /**
  * A new document in the window the list is in, for a test that gives the editor's page an init script.
  * The script is given to the list's window before anything else, so the document has to open there: a
  * session with one window shows the editor in it when the user opens the document. On the desktop the
- * editor gets a window of its own, which does not exist while an init script can be given — there the
- * list goes to the editor's page the way a session with one window does (editor-url.js, with the Back
- * button leading to the list). The editor is not waited for.
+ * editor would get a window of its own, which does not exist while an init script can be given — so there
+ * too the list goes to the editor's page the way a session with one window does (editor-url.js, with the
+ * Back button leading to the list). The editor is not waited for.
  */
 export async function openedInListWindow(
   acde: Acde,
   app: AppWindow | undefined,
   kind: keyof typeof EDITOR_PAGE,
   initScript: string,
+  // A window that is already the list and already has the script: the script is not given to it twice.
+  existing?: AppWindow,
 ): Promise<AppWindow> {
-  const list = await openList(acde, app)
-  await list.addInitScript(initScript)
-  const title = { docx: NEW_DOC, xlsx: NEW_SHEET, pptx: NEW_SLIDES }[kind]
+  const list = await openList(acde, existing || app)
+  if (!existing) await list.addInitScript(initScript)
   await list.locator(`#new-${kind}`).click()
-  await expect(list.locator('#status')).toHaveText(`${CREATED} ${title}`, { timeout: 30_000 })
-  if (app) {
-    await list.locator(`button[aria-label="${OPEN} ${title}"]`).click()
-  } else {
-    const id = await documentId(list, title)
-    await list
-      .evaluate(`(async () => {
-        const locale = await fetch('/api/locale').then((response) => response.json()).then((body) => (body && typeof body.locale === 'string' ? body.locale : null)).catch(() => null)
-        const params = new URLSearchParams({ doc: ${JSON.stringify(id)}, frameEditorId: 'editor', parentOrigin: location.origin, lang: locale || navigator.language || 'en', back: '1' })
-        location.href = '/web-apps/apps/${EDITOR_PAGE[kind]}/main/index.html?' + params
-      })()`)
-      .catch(() => {})
-  }
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${NEW_TITLE[kind]}`, { timeout: 30_000 })
+  await openedHere(list, kind, await documentId(list, NEW_TITLE[kind]))
   return list
+}
+
+/**
+ * The same, for a test that counts what its init script saw on the page the document is opened in. The
+ * start script begins an opening again when the runtime does not give one of the editor's own scripts
+ * (public/edit/boot.js: it happens now and then on the Linux CI, with sdk-all.js), and that is not what
+ * such a test is about — what it counted was counted on the page that went. So an opening that was begun
+ * again is begun afresh: the window goes back to the list and the document is opened again there, twice
+ * at most, and what the test reads is of a page that was not begun again. A test whose restart is the
+ * thing it tests (startup-stalled-open, startup-uncome-script, startup-open-timeout) uses
+ * openedInListWindow.
+ */
+export async function openedInListWindowOnce(
+  acde: Acde,
+  app: AppWindow | undefined,
+  kind: keyof typeof EDITOR_PAGE,
+  initScript: string,
+): Promise<AppWindow> {
+  let editor = await openedInListWindow(acde, app, kind, initScript)
+  for (let time = 1; ; time++) {
+    await editorReady(editor)
+    const again = await editor.evaluate<string>('JSON.stringify(window.__again)').catch(() => 'false')
+    if (again !== 'true') return editor
+    const why = await editor
+      .evaluate<string | null>('window.__bootBeforeRestart ? JSON.stringify(window.__bootBeforeRestart.filter((line) => /started again$/.test(line))) : null')
+      .catch(() => null)
+    if (time > 2) throw new Error(`the opening was begun again three times: ${why || "(the story did not come with the page)"}`)
+    console.log(`[opening] begun again for what is not this test's (${why || '(the story did not come with the page)'}): the document is opened afresh, ${time} of 2`)
+    // Back to the list, in the same window; the init script stays the window's. Then the document is opened again
+    // there — the same document, not another made.
+    await editor.evaluate("location.href = '/'").catch(() => {})
+    // The window is between its two pages for a moment, and a locator that meets the old page going throws
+    // "the page went away": the list is waited for by asking the page.
+    await expect.poll(() => editor.evaluate<string | null>(STATUS_TEXT).catch(() => null), { timeout: 60_000 }).toMatch(SETTLED_COUNT)
+    await openedHere(editor, kind, await documentId(editor, NEW_TITLE[kind]))
+  }
 }
 
 /** A sequence of key chords, pressed one after another (a press takes one chord). */

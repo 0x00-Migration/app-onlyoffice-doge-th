@@ -7,12 +7,13 @@
 // A request that is not answered for four seconds is asked again meanwhile (boot.js): these fonts are held
 // back on every asking, and answer the first asking after fifteen seconds.
 import { expect, test } from 'acdev/test'
-import { clickAt, editorReady, goToCell, openedInListWindow, pressKeys, readCell, selectedText } from './helpers.ts'
+import { clickAt, editorReady, goToCell, openedInListWindowOnce, pressKeys, readCell, selectedText } from './helpers.ts'
 
 const HOLD = 15000
 // Holds back what the editors fetch from their fonts folder, and keeps what the start script asked of the
 // editor. It runs before the page's own code does.
 const HOOK = `(() => {
+  window.__again = new URLSearchParams(location.search).get('again') === '1'
   window.__slowFonts = []
   window.__openCommands = []
   const open = XMLHttpRequest.prototype.open
@@ -41,7 +42,7 @@ const HOOK = `(() => {
 
 /** A new document opened with its fonts held back, in the window the list is in (openedInListWindow). */
 async function openedWithHeldFonts(acde: any, app: any, kind: 'docx' | 'xlsx' | 'pptx'): Promise<any> {
-  const list = await openedInListWindow(acde, app, kind, HOOK)
+  const list = await openedInListWindowOnce(acde, app, kind, HOOK)
   await editorReady(list)
   const moments = JSON.parse(
     await list.evaluate<string>('JSON.stringify({ init: window.__initAt, ready: window.__readyAt })'),
