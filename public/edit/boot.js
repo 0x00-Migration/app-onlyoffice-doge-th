@@ -228,6 +228,7 @@ const look = setInterval(() => {
     requests.length = 0
     return
   }
+  countTheFontEngine()
   const now = performance.now()
   const late = now - lookedAt > 1000
   lookedAt = now
@@ -377,10 +378,32 @@ function takeTheProgram(context, url, init) {
 // this script; a listener of this script's own is on the script's load; a load that reaches the script
 // without the editor's handler having run is passed on to the editor. What was asked for of such
 // scripts, and how each came, is in the story of the window.
+// Of the openings seen on the Linux CI in which the document came and nothing followed for good, the
+// whole stories (three) have the program taken and the document in, and say nothing of these scripts: it
+// is not known whether one of them did not come, or came and the editor was not told of it. Both are
+// provided for. The scripts asked for while the document opens are kept here, and an opening in which
+// one is out for SCRIPT_COMES_WITHIN is begun again sooner (watchTheOpening).
 
 // The scripts whose handler the editor set, by the element: with it the editor's handler, the wrapper the
 // runtime has, this script's listener, and whether the editor was told.
 const scriptHandlers = new WeakMap()
+// What is kept of each script the editor asked for while the document opens, newest last: looked at by
+// watchTheOpening for one that does not come. It holds the handler, so only while the document opens.
+const scriptsAsked = []
+
+// The editor's script that has been out longest without coming, with its name and for how long; null
+// when every one asked for has come.
+function scriptNotCome() {
+  const now = performance.now()
+  let out = null
+  for (const kept of scriptsAsked) {
+    if (kept.came) continue
+    const forTime = now - kept.at
+    if (!out || forTime > out.forTime) out = { name: kept.name, forTime }
+  }
+  return out
+}
+
 {
   const prototype = window.HTMLScriptElement && window.HTMLScriptElement.prototype
   // The way a script's onload has on its own chain, which a script without a kept handler keeps.
@@ -411,7 +434,7 @@ const scriptHandlers = new WeakMap()
           // Kept only while the document opens: it says so in the story then.
           const noted = !documentReady
           // Said once of a script that came: whether the editor was told of it before this script did it.
-          const kept = { told: null, mine: null, came: false }
+          const kept = { told: null, mine: null, came: false, name, at: asked }
           kept.told = function (event) {
             if (kept.came) return
             kept.came = true
@@ -429,12 +452,38 @@ const scriptHandlers = new WeakMap()
           scriptHandlers.set(script, kept)
           way.set.call(this, kept.told)
           script.addEventListener('load', kept.mine)
-          if (noted) note(`the editor asked for its script ${name}`)
+          if (noted) {
+            scriptsAsked.push(kept)
+            note(`the editor asked for its script ${name}`)
+          }
         },
       })
     } catch {
       // Scripts are loaded as they always were, without this script's keeping.
     }
+  }
+}
+
+// The font engine says of itself, by a count, when each part of it has run: the script first, then the
+// program. The document is not opened before the engine is running, and it is one of the things the
+// editor waits for once the document is taken, so it is said in the story of the window too: an opening
+// that came to nothing will say whether this was what it waited for.
+let fontEngineCounted = false
+function countTheFontEngine() {
+  const fonts = window.AscFonts
+  if (fontEngineCounted || !fonts || typeof fonts.onLoadModule !== 'function') return
+  fontEngineCounted = true
+  const onLoadModule = fonts.onLoadModule
+  let ran = 0
+  try {
+    fonts.onLoadModule = function (...args) {
+      const result = onLoadModule.apply(this, args)
+      ran++
+      if (!documentReady) note(ran === 1 ? 'the font engine\'s script has run' : ran === 2 ? 'the font engine is running' : `a ${ran}th part of the font engine has run`)
+      return result
+    }
+  } catch {
+    // The engine says of itself when it runs; only the story is without it then.
   }
 }
 
@@ -740,19 +789,30 @@ function openInEditor() {
 // any other message) or for one that has said why it stopped. The page that comes back knows of it by its
 // address (the storage of a session does not outlast a reload on this runtime).
 const OPENING_TOO_LONG = 45000
+// How long a script of the editor's may be out without coming before the opening is begun again. On the
+// Linux CI the largest of them comes in a second and a half. No story yet says that one was out for
+// good; it is what an opening that does not end would look like if it were so, and it is not waited
+// for. A machine slow enough to take longer than this is begun again once, and then left alone for as
+// long as it takes.
+const SCRIPT_COMES_WITHIN = 15000
 const RESTARTED = 'onlyoffice:opening-started-again'
 function watchTheOpening() {
   if (params.get('again') === '1') return
   const since = Date.now()
   const watch = setInterval(() => {
     if (documentReady) return clearInterval(watch)
-    if (!documentTaken || chartId || Date.now() - since < OPENING_TOO_LONG) return
+    const notCome = scriptNotCome()
+    const scriptLate = Boolean(notCome && notCome.forTime >= SCRIPT_COMES_WITHIN)
+    if (!documentTaken || chartId || (Date.now() - since < OPENING_TOO_LONG && !scriptLate)) return
     clearInterval(watch)
     const shown = (e) => e.getBoundingClientRect().width > 0
     const api = window.Asc && window.Asc.editor
     if (modified || (api && typeof api.isDocumentModified === 'function' && api.isDocumentModified())) return
     if (![...document.querySelectorAll('.asc-loadmask')].some(shown) || [...document.querySelectorAll('.asc-window')].some(shown)) return
-    note('still at its loading picture 45 seconds after the editor took the document: the opening is started again')
+    note(scriptLate
+      ? `the editor's script ${notCome.name} has not come ${Math.round(notCome.forTime / 1000)} seconds after it was asked for: the opening is started again`
+      : 'still at its loading picture 45 seconds after the editor took the document: the opening is started again')
+    note(`scripts asked for: ${JSON.stringify(scriptsAsked.map((kept) => [kept.name, kept.came ? 'came' : 'out']))}`)
     // The last requests of the opening, done or not, with what each came to: said when an opening is given
     // up on, for the story does not otherwise tell a request that was not answered from one whose answer
     // did not reach the editor.

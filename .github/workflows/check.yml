@@ -80,8 +80,9 @@ jobs:
             # being told of it or are not answered the first time (startup-lost-answer,
             # startup-silent-answer), a font engine's program that is not answered, does not end coming
             # or fails the first time (startup-stalled-program), a script of the editor's own that it is
-            # not told has come (startup-untold-script), saves that the editor does not start or does not
-            # write a file for (save-during-push, save-in-a-row), then the list page in one window.
+            # not told has come (startup-untold-script) or is never answered at all (startup-uncome-script),
+            # saves that the editor does not start or does not write a file for (save-during-push,
+            # save-in-a-row), then the list page in one window.
             standalone: >-
               e2e/responsive.e2e.ts
               e2e/startup-retry.e2e.ts
@@ -93,6 +94,7 @@ jobs:
               e2e/startup-silent-answer.e2e.ts
               e2e/startup-stalled-program.e2e.ts
               e2e/startup-untold-script.e2e.ts
+              e2e/startup-uncome-script.e2e.ts
               e2e/save-during-push.e2e.ts
               e2e/save-in-a-row.e2e.ts
               e2e/recovery.e2e.ts
