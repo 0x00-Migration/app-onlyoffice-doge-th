@@ -274,10 +274,15 @@ function programName(url) {
 const nativeFetch = window.fetch
 {
   if (typeof nativeFetch === 'function') {
-    window.fetch = function (input, init) {
+    const kept = function (input, init) {
       // Only a file asked for by its address, without a way of its own to be let go of, is kept.
       if (documentReady || typeof input !== 'string' || !isProgram(input) || !init || init.signal) return nativeFetch.apply(this, arguments)
       return takeTheProgram(this, input, init)
+    }
+    try {
+      window.fetch = kept
+    } catch {
+      // Programs are taken as they always were, without this script's keeping.
     }
   }
 }
