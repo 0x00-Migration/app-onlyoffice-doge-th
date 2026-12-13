@@ -97,11 +97,13 @@ test('a script whose answer is cut off is asked for again', async ({ acde, app }
   expect(progress.failed).toBeNull()
 }, { timeout: 240_000 })
 
-test('a script that takes longer than RequireJS allows still finishes the loading', async ({ acde, app }) => {
+test('a script whose answers are slow to come is asked for again while it is waited for, and finishes the loading', async ({ acde, app }) => {
   const list = await openList(acde, app ?? undefined)
   // RequireJS gives up on a module that is not there 30 seconds after loading began; the page then
-  // never comes up. The editor's toolbar is loaded 36 seconds late.
-  await withScript(list, interfere('spreadsheeteditor/main/app/controller/Toolbar.js', { ms: 36000 }))
+  // never comes up. Every asking for the editor's toolbar is answered 36 seconds late, as on a machine
+  // too busy to answer: it is waited for — the first answer to come is used — and while nothing comes
+  // the script is asked for again, so that one asking that never comes costs ten seconds, not a minute.
+  await withScript(list, interfere('spreadsheeteditor/main/app/controller/Toolbar.js', { ms: 36000, always: true }))
   await newSpreadsheet(list)
   await list.locator(`button[aria-label="${OPEN} ${NEW_SHEET}"]`).click()
   // Said so in the meantime, in words and not as an error.
@@ -112,8 +114,11 @@ test('a script that takes longer than RequireJS allows still finishes the loadin
   await expect(notice).toBeHidden()
   expect(await list.evaluate<string | null>('window.__interferedScript || null')).toContain('Toolbar.js')
   const progress = await list.evaluate<any>(PROGRESS)
-  // It was waited for, not asked for again.
-  expect(progress.retried).toEqual([])
+  // Asked for again every ten seconds while nothing came; none of the askings failed, and the
+  // loading was not given up.
+  expect(progress.retried.length, 'asked for again while nothing came').toBeGreaterThanOrEqual(2)
+  expect(progress.retried.length).toBeLessThanOrEqual(3)
+  for (const url of progress.retried) expect(String(url)).toContain('controller/Toolbar.js')
   expect(progress.failed).toBeNull()
   // The editor is there to be used, not merely drawn: a cell takes a value.
   await goToCell(list, 'A1')

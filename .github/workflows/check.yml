@@ -119,11 +119,16 @@ jobs:
               e2e/pe-slide-frame.e2e.ts
               e2e/pe-repaint.e2e.ts
               e2e/chart-data.e2e.ts
-            # In a standalone session, an opening that was begun again and still does not open: the
-            # window says so, and one that opens after all says no more (startup-open-timeout). Its six
-            # tests take the better part of a minute each, so they are here and not in the core job,
-            # which is the longest of the four.
-            standalone: e2e/startup-open-timeout.e2e.ts
+            # In a standalone session: an opening that was begun again and still does not open — the
+            # window says so, and one that opens after all says no more (startup-open-timeout); one of
+            # the editor page's own scripts that is never answered the first time
+            # (startup-unanswered-script); what is typed in the spreadsheet's name box kept while the
+            # engine reports the selection again (sse-name-box). They take the better part of a minute
+            # each, so they are here and not in the core job, which is the longest of the four.
+            standalone: >-
+              e2e/startup-open-timeout.e2e.ts
+              e2e/startup-unanswered-script.e2e.ts
+              e2e/sse-name-box.e2e.ts
           - name: core features and the Chinese labels, Chinese
             group: zh-core
             lang: zh_CN.UTF-8

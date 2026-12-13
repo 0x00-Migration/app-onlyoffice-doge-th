@@ -1570,6 +1570,44 @@ function watchGridScrolls() {
   }, 150)
 }
 
+// The spreadsheet's name box keeps what the user is typing in it. The editors' app code writes the
+// name of the selection into the box each time the engine reports it, whenever that is — also while
+// the user is in the box typing where to go — and what they typed is gone: Enter then goes to the
+// cell that was selected all along. It is the only thing in the editors' app code that writes in the
+// box, and a window was seen once on macOS, in a run of the regressions, with the box back at the
+// name of the cell after a reference had been typed into it and Enter pressed. While the box has the
+// focus nothing is written into it; a name reported then is written in when the user leaves the box
+// without going anywhere, so that the box does not keep a reference that was not gone to. (When the
+// user does go somewhere the selection changes, and its name is reported as always.)
+function keepTheNameBoxTyped() {
+  const views = window.SSE && window.SSE.Views
+  const prototype = views && views.CellEditor && views.CellEditor.prototype
+  const update = prototype && prototype.updateCellInfo
+  if (typeof update !== 'function' || update.kept) return
+  const kept = function (info) {
+    const box = this.$cellname && this.$cellname[0]
+    if (!box || document.activeElement !== box) return update.call(this, info)
+    this.theNameToWriteIn = info
+  }
+  kept.kept = true
+  try {
+    prototype.updateCellInfo = kept
+  } catch {
+    // The box is then written into as the editors' app code does it.
+    return
+  }
+  document.addEventListener('focusout', (event) => {
+    if (!event.target || event.target.id !== 'ce-cell-name') return
+    const getController = window.SSE && window.SSE.getController
+    const controller = typeof getController === 'function' ? getController.call(window.SSE, 'CellEditor') : null
+    const view = controller && controller.editor
+    if (!view || !view.theNameToWriteIn) return
+    const info = view.theNameToWriteIn
+    view.theNameToWriteIn = null
+    update.call(view, info)
+  })
+}
+
 // The cell styles gallery of the spreadsheet's toolbar is found laid out open when the editor loads:
 // its tiles cover the toolbar, the formula bar and the sheet, where they take the clicks meant for
 // what is drawn there, until some later layout step closes it. Close it right away, the way closing
@@ -2048,6 +2086,7 @@ function onMessage(event) {
       if (location.pathname.includes('/spreadsheeteditor/')) {
         fixSpreadsheetClipboard()
         closeCellStylesGallery()
+        keepTheNameBoxTyped()
         watchGridRepaints()
         try {
           watchGridScrolls()
