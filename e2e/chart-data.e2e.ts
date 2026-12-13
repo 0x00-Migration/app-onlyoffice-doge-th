@@ -79,7 +79,22 @@ async function chartDataWindow(acde: any, before: Set<string>): Promise<any> {
       { timeout: 90_000 },
     )
     .toBe(true)
-  await pause(1500)
+  // The editor is there, but on a slow machine its sheet is not for a while longer — and a font the start
+  // script has to ask for again holds it up four seconds: waited for until it says where a cell is.
+  await expect
+    .poll(
+      async () => {
+        try {
+          return await opened.evaluate<boolean>(
+            "(() => { try { const c = Asc.editor.asc_getActiveCellCoord(); return Boolean(c && typeof c.asc_getX === 'function' && ![...document.querySelectorAll('.asc-loadmask')].some((m) => m.getBoundingClientRect().width > 0)) } catch { return false } })()",
+          )
+        } catch {
+          return false
+        }
+      },
+      { timeout: 90_000 },
+    )
+    .toBe(true)
   return opened
 }
 
@@ -87,8 +102,13 @@ async function chartDataWindow(acde: any, before: Set<string>): Promise<any> {
 async function typeCell(window: any, name: string, text: string): Promise<void> {
   await window.focus()
   await window.evaluate(`Asc.editor.asc_findCell(${JSON.stringify(name)})`)
-  await pause(700)
-  const at = await window.evaluate<any>(CELL_POINT)
+  // Where the cell is, once the sheet says so: it throws while it is still being made.
+  let at: any = null
+  for (let wait = 0; wait < 150 && !at; wait++) {
+    at = await window.evaluate<any>(CELL_POINT).catch(() => null)
+    if (!at) await pause(200)
+  }
+  if (!at) throw new Error(`the sheet did not say where cell ${name} is`)
   await clickAt(window, at.x, at.y)
   await window.keyboard.insertText(text)
   await window.keyboard.press('Enter')
