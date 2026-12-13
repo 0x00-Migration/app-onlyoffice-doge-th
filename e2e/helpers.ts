@@ -83,24 +83,84 @@ export async function createAndOpen(acde: Acde, list: AppWindow, button: string,
   throw new Error('the document did not get a window of its own')
 }
 
+/** What the window went through on the way to its document, for the message of an editor that did not become ready. */
+const OPENING = `JSON.stringify({
+  timeline: (window.__bootTimeline || []).slice(-40),
+  title: document.title,
+  said: document.getElementById('editor-window-message') ? document.getElementById('editor-window-message').textContent : null,
+  windows: [...document.querySelectorAll('.asc-window')].filter((w) => w.getBoundingClientRect().width > 0).map((w) => (w.querySelector('.title')?.textContent || '').trim()),
+  masks: [...document.querySelectorAll('.asc-loadmask')].filter((m) => m.getBoundingClientRect().width > 0).map((m) => (m.textContent || '').trim().slice(0, 60)),
+})`
+/** The story of an opening that the start script began again because the editor stayed at its loading picture (boot.js). */
+const OPENING_BEFORE = 'window.__bootBeforeRestart ? JSON.stringify(window.__bootBeforeRestart.slice(-30)) : null'
+
 /** Wait until the editor has loaded its document, not merely until its page has loaded. */
 export async function editorReady(editor: AppWindow): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        try {
-          return await editor.evaluate<boolean>(
-            "Boolean(document.title.includes(' - ONLYOFFICE') && window.Asc && Asc.editor && typeof Asc.editor.isDocumentModified === 'function' && Asc.editor.asc_GetSelectedText !== undefined && document.getElementById('editor-window-message') && ![...document.querySelectorAll('.asc-loadmask')].some((mask) => mask.getBoundingClientRect().width > 0))",
-          )
-        } catch {
-          // The window starts as the list and navigates to the editor; an evaluation can meet it in between.
-          return false
-        }
-      },
-      { timeout: 90_000 },
-    )
-    .toBe(true)
+  try {
+    await expect
+      .poll(
+        async () => {
+          try {
+            return await editor.evaluate<boolean>(
+              "Boolean(document.title.includes(' - ONLYOFFICE') && window.Asc && Asc.editor && typeof Asc.editor.isDocumentModified === 'function' && Asc.editor.asc_GetSelectedText !== undefined && document.getElementById('editor-window-message') && ![...document.querySelectorAll('.asc-loadmask')].some((mask) => mask.getBoundingClientRect().width > 0))",
+            )
+          } catch {
+            // The window starts as the list and navigates to the editor; an evaluation can meet it in between.
+            return false
+          }
+        },
+        { timeout: 90_000 },
+      )
+      .toBe(true)
+  } catch (error) {
+    let seen = ''
+    try {
+      seen = await editor.evaluate<string>(OPENING)
+    } catch {
+      // The page is not there to ask.
+    }
+    throw new Error(`${String(error).split('\n').slice(0, 4).join(' ')} What the window went through: ${seen}`)
+  }
+  // Said in the run's log: the opening was one that had to be begun again.
+  const before = await editor.evaluate<string | null>(OPENING_BEFORE).catch(() => null)
+  if (before) console.log(`[opening] begun again after it stayed at the loading picture; what went before: ${before}`)
   await pause(800)
+}
+
+const EDITOR_PAGE = { docx: 'documenteditor', xlsx: 'spreadsheeteditor', pptx: 'presentationeditor' } as const
+
+/**
+ * A new document in the window the list is in, for a test that gives the editor's page an init script.
+ * The script is given to the list's window before anything else, so the document has to open there: a
+ * session with one window shows the editor in it when the user opens the document. On the desktop the
+ * editor gets a window of its own, which does not exist while an init script can be given — there the
+ * list goes to the editor's page the way a session with one window does (editor-url.js, with the Back
+ * button leading to the list). The editor is not waited for.
+ */
+export async function openedInListWindow(
+  acde: Acde,
+  app: AppWindow | undefined,
+  kind: keyof typeof EDITOR_PAGE,
+  initScript: string,
+): Promise<AppWindow> {
+  const list = await openList(acde, app)
+  await list.addInitScript(initScript)
+  const title = { docx: NEW_DOC, xlsx: NEW_SHEET, pptx: NEW_SLIDES }[kind]
+  await list.locator(`#new-${kind}`).click()
+  await expect(list.locator('#status')).toHaveText(`${CREATED} ${title}`, { timeout: 30_000 })
+  if (app) {
+    await list.locator(`button[aria-label="${OPEN} ${title}"]`).click()
+  } else {
+    const id = await documentId(list, title)
+    await list
+      .evaluate(`(async () => {
+        const locale = await fetch('/api/locale').then((response) => response.json()).then((body) => (body && typeof body.locale === 'string' ? body.locale : null)).catch(() => null)
+        const params = new URLSearchParams({ doc: ${JSON.stringify(id)}, frameEditorId: 'editor', parentOrigin: location.origin, lang: locale || navigator.language || 'en', back: '1' })
+        location.href = '/web-apps/apps/${EDITOR_PAGE[kind]}/main/index.html?' + params
+      })()`)
+      .catch(() => {})
+  }
+  return list
 }
 
 /** A sequence of key chords, pressed one after another (a press takes one chord). */

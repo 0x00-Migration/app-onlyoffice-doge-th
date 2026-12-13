@@ -5,25 +5,7 @@
 // document and presentation editors at their loading picture for good. It came and went with the speed
 // of the machine, so the fonts are held back here for longer than the retry's wait.
 import { expect, test } from 'acdev/test'
-import {
-  clickAt,
-  CREATED,
-  documentId,
-  editorReady,
-  goToCell,
-  NEW_DOC,
-  NEW_SHEET,
-  NEW_SLIDES,
-  OPEN,
-  openList,
-  pressKeys,
-  readCell,
-  selectedText,
-} from './helpers.ts'
-
-type Kind = 'docx' | 'xlsx' | 'pptx'
-const PAGE: Record<Kind, string> = { docx: 'documenteditor', xlsx: 'spreadsheeteditor', pptx: 'presentationeditor' }
-const TITLE: Record<Kind, string> = { docx: NEW_DOC, xlsx: NEW_SHEET, pptx: NEW_SLIDES }
+import { clickAt, editorReady, goToCell, openedInListWindow, pressKeys, readCell, selectedText } from './helpers.ts'
 
 const HOLD = 15000
 // Holds back what the editors fetch from their fonts folder, and keeps what the start script asked of the
@@ -54,36 +36,13 @@ const HOOK = `(() => {
   }
 })()`
 
-/**
- * A new document opened with its fonts held back, in the window the list is in.
- *
- * A session with one window shows the editor in the list's own window, so there the document is opened
- * the way a user opens it. On the desktop the editor gets a window of its own, which does not exist while
- * an init script can be given: there the list goes to the editor's page the way a session with one window
- * does (editor-url.js, with the Back button leading to the list).
- */
-async function openedWithHeldFonts(acde: any, app: any, kind: Kind): Promise<any> {
-  const list = await openList(acde, app ?? undefined)
-  await list.addInitScript(HOOK)
-  await list.locator(`#new-${kind}`).click()
-  await expect(list.locator('#status')).toHaveText(`${CREATED} ${TITLE[kind]}`, { timeout: 30_000 })
-  if (app) {
-    await list.locator(`button[aria-label="${OPEN} ${TITLE[kind]}"]`).click()
-  } else {
-    const id = await documentId(list, TITLE[kind])
-    await list
-      .evaluate(`(async () => {
-        const locale = await fetch('/api/locale').then((response) => response.json()).then((body) => (body && typeof body.locale === 'string' ? body.locale : null)).catch(() => null)
-        const params = new URLSearchParams({ doc: ${JSON.stringify(id)}, frameEditorId: 'editor', parentOrigin: location.origin, lang: locale || navigator.language || 'en', back: '1' })
-        location.href = '/web-apps/apps/${PAGE[kind]}/main/index.html?' + params
-      })()`)
-      .catch(() => {})
-  }
+/** A new document opened with its fonts held back, in the window the list is in (openedInListWindow). */
+async function openedWithHeldFonts(acde: any, app: any, kind: 'docx' | 'xlsx' | 'pptx'): Promise<any> {
+  const list = await openedInListWindow(acde, app, kind, HOOK)
   await editorReady(list)
-  const moments = JSON.parse(await list.evaluate<string>('JSON.stringify({ init: window.__initAt, ready: window.__readyAt })')) as {
-    init: number
-    ready: number
-  }
+  const moments = JSON.parse(
+    await list.evaluate<string>('JSON.stringify({ init: window.__initAt, ready: window.__readyAt })'),
+  ) as { init: number; ready: number }
   // The fonts were 15 seconds on their way: the document was ready only after the retry had fallen due
   // (8 seconds after the open was asked), so the retry's moment lies in what is read here.
   expect(moments.ready - moments.init, 'the document became ready after the retry was due').toBeGreaterThanOrEqual(8000)

@@ -133,6 +133,14 @@ assistance — see README, "AI tools"):
    opening the file" and kept the other two at their loading picture (public/edit/boot.js;
    e2e/startup-slow-fonts.e2e.ts). A session in which no editor ever loaded the document is settled as
    clean on that timeout too (public/edit/boot.js, src/backend/sessions.ts).
+ - An opening that does not end is begun again, once. On a loaded machine the runtime gives no answer
+   now and then to one of the editor's requests (which one has not been caught in the act), and the
+   editor waits for it for good at its loading picture. Forty-five seconds after the editor took the
+   document, a window still at that picture — nothing typed, no window of the editor's up, not a
+   chart's data — loads the same document again; it comes back with `again=1` in its address, so it is
+   done once. A window keeps the story of its opening (the editor's events, its own requests and how
+   each ended), and the story of the opening that was begun again, which the tests report (public/
+   edit/boot.js; e2e/startup-stalled-open.e2e.ts).
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
    instead (public/edit/boot.js).
@@ -165,7 +173,7 @@ assistance — see README, "AI tools"):
    editor's answer for a video and an animation, a chart's data in a document and a presentation and
    a chart in a spreadsheet, the whole gallery of the chart's styles in all three editors, the column
    letters of a sheet after its view was scrolled, a document of each editor whose fonts arrive after
-   the start script's retry was due, the slideshow,
+   the start script's retry was due and one whose first opening never ends, the slideshow,
    text imports, the list in both languages, a click into a
    dialog's text field, a document arriving
    by an open-file request, and the Manager's list/read actions; tools/store-race.test.ts and tools/window-notes.test.ts cover the

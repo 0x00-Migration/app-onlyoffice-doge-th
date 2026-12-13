@@ -44,6 +44,44 @@ let toolbarWatchStarted = false
 // The zoom of the presentation editor in percent, as it tells of it (watchSlides).
 let zoomPercent = 100
 
+// What happened on the way to the document, newest last. It is kept for a window that does not get
+// there: the tests read it when an editor does not become ready.
+const timeline = []
+window.__bootTimeline = timeline
+function note(what) {
+  if (timeline.length >= 160) timeline.shift()
+  timeline.push(`${Math.round(performance.now())} ${what}`)
+}
+window.addEventListener('error', (event) => note(`page error ${String(event.message || '').slice(0, 160)}`))
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason
+  note(`unhandled rejection ${String((reason && reason.message) || reason || '').slice(0, 160)}`)
+})
+
+// The editor's own requests while it opens (its fonts above all), with how each of them ended: an opening
+// that will never end is told from one that is merely slow by what is still out.
+{
+  const open = XMLHttpRequest.prototype.open
+  const send = XMLHttpRequest.prototype.send
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this.bootUrl = String(url)
+    return open.call(this, method, url, ...rest)
+  }
+  XMLHttpRequest.prototype.send = function (...args) {
+    const url = this.bootUrl
+    // The editor's hundred-odd page templates are not noted: many, quick, and all alike.
+    if (url && !documentReady && !/\.template$/.test(url)) {
+      const name = url.replace(/^https?:\/\/[^/]+/, '').slice(-48)
+      const at = performance.now()
+      note(`asked ${name}`)
+      this.addEventListener('loadend', () => {
+        note(`${this.status === 200 ? 'had' : `failed ${this.status}`} ${name} after ${Math.round(performance.now() - at)} ms`)
+      })
+    }
+    return send.apply(this, args)
+  }
+}
+
 // The document is given back before the window goes on from it: the backend forgets this window, and the
 // session of the document ends with its last window — the next window to open the document waits for the
 // document's final save instead of joining the session that is ending, which the editor would refuse.
@@ -112,6 +150,7 @@ function noteWhenTheEditorTakesTheDocument() {
     if (typeof set !== 'function' || set.noted) continue
     const noted = function (...args) {
       documentTaken = true
+      note('the editor took the document')
       return set.apply(this, args)
     }
     noted.noted = true
@@ -126,7 +165,43 @@ function openInEditor() {
   noteWhenTheEditorTakesTheDocument()
   tellEditor('init', { config: editorConfig })
   tellEditor('openDocument', { doc: docPayload })
+  note('asked the editor to open the document')
+  watchTheOpening()
   scheduleOpenRetry()
+}
+
+// An opening that does not end. An editor now and then stays at its loading picture for good after it
+// took the document — seen on a loaded Linux machine with a spreadsheet and with a presentation, with
+// nothing more coming from the page or from the backend. A message the runtime drops under load is the
+// likeliest reason (it drops a window's open request the same way); it has not been caught in the act,
+// which is what the timeline above is for. Nothing is typed before the document is there, so the opening
+// is started once more from the beginning: the document is asked for afresh from a page that has nothing
+// out. Once only, and never for an editor that is in use (the word of its being ready can be lost like
+// any other message) or for one that has said why it stopped. The page that comes back knows of it by its
+// address (the storage of a session does not outlast a reload on this runtime).
+const OPENING_TOO_LONG = 45000
+const RESTARTED = 'onlyoffice:opening-started-again'
+function watchTheOpening() {
+  if (params.get('again') === '1') return
+  const since = Date.now()
+  const watch = setInterval(() => {
+    if (documentReady) return clearInterval(watch)
+    if (!documentTaken || chartId || Date.now() - since < OPENING_TOO_LONG) return
+    clearInterval(watch)
+    const shown = (e) => e.getBoundingClientRect().width > 0
+    const api = window.Asc && window.Asc.editor
+    if (modified || (api && typeof api.isDocumentModified === 'function' && api.isDocumentModified())) return
+    if (![...document.querySelectorAll('.asc-loadmask')].some(shown) || [...document.querySelectorAll('.asc-window')].some(shown)) return
+    note('still at its loading picture 45 seconds after the editor took the document: the opening is started again')
+    try {
+      localStorage.setItem(`${RESTARTED}:${documentId}`, JSON.stringify(timeline.slice(-60)))
+    } catch {
+      // Without the story the next page opens just the same, and only does not know what went before.
+    }
+    const again = new URL(location.href)
+    again.searchParams.set('again', '1')
+    location.replace(again.toString())
+  }, 2000)
 }
 
 // A runtime message can very occasionally be lost before the editor has installed its own listener.
@@ -148,6 +223,7 @@ function scheduleOpenRetry() {
       return
     }
     openRetryCount++
+    note(documentTaken ? `retry ${openRetryCount}: the editor has the document, nothing is sent` : `retry ${openRetryCount}: the editor is asked again`)
     if (!documentTaken) {
       tellEditor('init', { config: editorConfig })
       tellEditor('openDocument', { doc: docPayload })
@@ -1265,10 +1341,14 @@ function onMessage(event) {
   }
   // Commands are what this script posts; events are what the editor posts.
   if (!msg || typeof msg.event !== 'string') return
+  if (!documentReady || msg.event === 'onError') {
+    note(msg.event === 'onError' ? `error ${JSON.stringify((msg.data && msg.data.error) || {}).slice(0, 200)}` : msg.event)
+  }
 
   switch (msg.event) {
     case 'onAppReady':
       editorReady = true
+      note('the editor is up')
       if (!chartId) takeOverDownloads()
       openInEditor()
       break
@@ -1279,6 +1359,7 @@ function onMessage(event) {
       break
     case 'onDocumentReady':
       documentReady = true
+      note('document ready')
       if (openRetryTimer) clearTimeout(openRetryTimer)
       if (chartId) {
         redrawIcons()
@@ -1571,6 +1652,16 @@ async function main() {
     return
   }
   console.log('[boot] start', documentId, location.href)
+  note('start')
+  // The story of the opening that was started again (watchTheOpening), for whoever looks at why.
+  try {
+    const key = `${RESTARTED}:${documentId}`
+    const before = JSON.parse(localStorage.getItem(key) || 'null')
+    localStorage.removeItem(key)
+    if (Array.isArray(before)) window.__bootBeforeRestart = before
+  } catch {
+    // Nothing is kept then.
+  }
   window.addEventListener('pagehide', () => console.log('[boot] pagehide', location.href))
   window.addEventListener('message', onMessage)
   if (chartId) {
@@ -1618,8 +1709,10 @@ async function main() {
     editorConfig = loaded.config
     docPayload = loaded.doc
     holder = loaded.holder
+    note('the document is at hand')
     openInEditor()
   } catch (error) {
+    note(`the document could not be loaded: ${String((error && error.message) || error).slice(0, 160)}`)
     say(errorText(t('无法打开文档', 'The document could not be opened'), error))
   }
 }
