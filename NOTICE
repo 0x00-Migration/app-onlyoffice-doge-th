@@ -148,19 +148,34 @@ assistance — see README, "AI tools"):
    In two Linux runs since (119 and 120 tests) no opening was begun again, and five and six requests were
    answered this way that otherwise would have stayed out.
  - An opening that still does not end is begun again, once. A third way is seen on the Linux CI
-   now and then and is not understood: the document comes within milliseconds, and nothing follows
-   for good — twice in one window once, the second time after that window had been begun again. The
-   story of such an opening is in the run's log, a line for each step. It is begun again sooner when
-   a script of the editor's has been out for fifteen seconds (on the Linux CI the largest of them comes
-   in a second and a half): that a script did not come is one of two ways such an opening can be
-   explained, and no story says yet which of the two it was (e2e/startup-uncome-script.e2e.ts, which
-   fails without this). In the runs on the Linux CI so far this way was met about once in a run;
-   whether what is done against it now is enough is not yet known. Forty-five
+   now and then, and its story has now been read whole, twice alike: the editor asked for the whole
+   of its engine (sdk-all.js) as soon as it was up, the other three scripts came within four hundred
+   milliseconds, the font engine ran and the document was taken — and nothing of sdk-all.js came. Why the runtime now and then does not give that script is not known. What is done is
+   that the window is not left waiting for good: the opening is begun again as soon as a script of
+   the editor's has been out for ten seconds (in the eighteen openings whose story of scripts is in
+   the logs of three Linux runs, it came in under two seconds). Twice in one window once — the
+   second time on the page that had been begun again — before any of this was in place. A script that
+   came and was not told of is provided for by the start script's telling of it
+   (e2e/startup-untold-script.e2e.ts), and one that does not come by this
+   (e2e/startup-uncome-script.e2e.ts); each fails without it. In the Linux runs with this in place
+   it was met twice, in five runs (739 tests), and each time the window was back once the opening was begun
+   again. One thing is still slow: the editor page brings itself up with some hundreds of
+   scripts asked for in parallel, and when the runtime does not answer one of them the start
+   script asks again only after sixty seconds (four times at most, and then says so); in that
+   minute the window looks hung. In the last five Linux runs (739 tests) a request that was
+   not answered came three times, and this was one of them. In the last two of them (152 tests
+   each) one test passed on its second attempt: one at the moment a window of the editor's was
+   opened (the driver's "the page went away"), and one in that minute. Forty-five
    seconds after the editor took the document, a window still at that picture — nothing typed, no
    window of the editor's up, not a chart's data — loads the same document again; it comes back with
-   `again=1` in its address, so it is done once. A window keeps the story of its opening (the editor's
-   events, its own requests and how each ended), and the story of the opening that was begun again,
-   which the tests report (public/edit/boot.js; e2e/startup-stalled-open.e2e.ts).
+   `again=1` in its address, so it is done once. On that page nothing is begun again: a script of the
+   editor's not come for thirty seconds — three times what began the opening again, so that a slow
+   machine is not told of a document that then opens — has the window say that the document took too
+   long to open, and to close the window and open it again; before, such a page said nothing for
+   ninety-six seconds (e2e/startup-open-timeout.e2e.ts, which fails without this). A window keeps
+   the story of its opening (the editor's events, its own requests and how each ended), and the story
+   of the opening that was begun again, which the tests report (public/edit/boot.js;
+   e2e/startup-stalled-open.e2e.ts).
  - A program of the engine that does not come is asked for again. The editor takes the font
    engine's program (fonts.wasm, three and a half megabytes) as it is made, and does not open the
    document before that engine is running: it asks once, waits without an end, and has no asking again,
@@ -174,9 +189,9 @@ assistance — see README, "AI tools"):
    (public/edit/boot.js; e2e/startup-stalled-program.e2e.ts, which fails without this). This was
    not the third way, at least not the whole of it: in the first Linux run with this in place an
    opening was begun again, and in its story the program had been taken whole in 390 milliseconds
-   and the document five milliseconds after that. What the editor waited for then is not known. One
-   thing it waits for at that point is to be told that the whole of its engine has come (sdk-all.js,
-   which the editor loads by itself), and of that the story said nothing.
+   and the document five milliseconds after that. This was not the third way: in the story of one
+   such opening, read whole once the editor's scripts were in the story, the program had been taken
+   whole in 82 milliseconds, and what did not come was the engine's script (sdk-all.js).
  - A script the editor loads by itself is told of to the editor when the runtime has not
    done it. The editor loads, each by a script element and a handler set as its onload property, the
    whole of its engine once more (sdk-all.js), the font engine's script, the chart styles and the
@@ -185,9 +200,10 @@ assistance — see README, "AI tools"):
    request was seen on the Linux CI and has not been seen since each such way was wrapped and kept; the
    same is done for these handlers; each script's being asked for and coming, and the font engine's
    running, are in the story of the window (public/edit/boot.js;
-   e2e/startup-untold-script.e2e.ts, which fails without this). Whether
-   the third way is this is not known: in the one story of it that is whole the program had been taken
-   whole and the document had come, and of the scripts it said nothing.
+   e2e/startup-untold-script.e2e.ts, which fails without this). This way
+   has not been seen on the Linux CI: in the whole story of such an opening every script that came
+   was told of by the runtime, and the one the editor waited for was one that did not come, which is
+   provided for by the opening being begun again sooner (above).
  - Every save the user asks for is in the file. The editor sends what is typed to the document
    service by itself two seconds after the last keystroke (that is upstream's autosave, on with
    co-editing), and no file is written for that; a save asked for while it is under way is not started
