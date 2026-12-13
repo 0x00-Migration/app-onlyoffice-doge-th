@@ -172,6 +172,16 @@ assistance — see README, "AI tools"):
    and the document five milliseconds after that. What the editor waited for then is not known. One
    thing it waits for at that point is to be told that the whole of its engine has come (sdk-all.js,
    which the editor loads by itself), and of that the story said nothing.
+ - A script the editor loads by itself is told of to the editor when the runtime has not
+   done it. The editor loads, each by a script element and a handler set as its onload property, the
+   whole of its engine once more (sdk-all.js), the font engine's script, the chart styles and the
+   themes, and the document is not opened before it is told that the first has come: one of the four
+   things it waits for once the document is taken. The way of its not being told of the end of a
+   request was seen on the Linux CI and has not been seen since each such way was wrapped and kept; the
+   same is done for these handlers, and each script's being asked for and coming is in the story of the
+   window (public/edit/boot.js; e2e/startup-untold-script.e2e.ts, which fails without this). Whether
+   the third way is this is not known: in the one story of it that is whole the program had been taken
+   whole and the document had come, and of the scripts it said nothing.
  - Every save the user asks for is in the file. The editor sends what is typed to the document
    service by itself two seconds after the last keystroke (that is upstream's autosave, on with
    co-editing), and no file is written for that; a save asked for while it is under way is not started
