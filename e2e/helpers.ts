@@ -92,7 +92,26 @@ const OPENING = `JSON.stringify({
   masks: [...document.querySelectorAll('.asc-loadmask')].filter((m) => m.getBoundingClientRect().width > 0).map((m) => (m.textContent || '').trim().slice(0, 60)),
 })`
 /** The story of an opening that the start script began again because the editor stayed at its loading picture (boot.js). */
-const OPENING_BEFORE = 'window.__bootBeforeRestart ? JSON.stringify(window.__bootBeforeRestart.slice(-30)) : null'
+const OPENING_BEFORE = 'window.__bootBeforeRestart ? JSON.stringify(window.__bootBeforeRestart.slice(-60)) : null'
+
+/**
+ * The story of an opening as the run's log can keep it: a line for each step. One long line is cut by
+ * the runner at about three hundred characters, which is before the steps that tell of a stall.
+ */
+function sayTheOpening(story: string | null): void {
+  let steps: unknown = null
+  try {
+    steps = story ? JSON.parse(story) : null
+  } catch {
+    // Said as it is below.
+  }
+  if (!Array.isArray(steps)) {
+    console.log(`[opening] begun again after it stayed at the loading picture; what went before: ${String(story).slice(0, 240)}`)
+    return
+  }
+  console.log(`[opening] begun again after it stayed at the loading picture: what went before, ${steps.length} steps, oldest first`)
+  for (const step of steps) console.log(`[opening]   ${String(step)}`)
+}
 
 /** Wait until the editor has loaded its document, not merely until its page has loaded. */
 export async function editorReady(editor: AppWindow): Promise<void> {
@@ -123,7 +142,7 @@ export async function editorReady(editor: AppWindow): Promise<void> {
   }
   // Said in the run's log: the opening was one that had to be begun again.
   const before = await editor.evaluate<string | null>(OPENING_BEFORE).catch(() => null)
-  if (before) console.log(`[opening] begun again after it stayed at the loading picture; what went before: ${before}`)
+  if (before) sayTheOpening(before)
   // Said in the run's log too: requests that ended without the editor being told of them, which the start
   // script told it of, and requests it had to ask for again (boot.js).
   const mended = await editor

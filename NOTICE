@@ -147,11 +147,10 @@ assistance — see README, "AI tools"):
    e2e/startup-lost-answer.e2e.ts, e2e/startup-silent-answer.e2e.ts, each of which fails without this).
    In two Linux runs since (119 and 120 tests) no opening was begun again, and five and six requests were
    answered this way that otherwise would have stayed out.
- - An opening that still does not end is begun again, once. A third way was seen on the Linux CI:
-   the document came within milliseconds, and nothing followed for good — twice in one window on the
-   last occasion, the second time after that window had been begun again. The font engine's program is
-   one thing the editor waits for at that point (next bullet); whether it was that in those is not
-   known. Forty-five
+ - An opening that still does not end is begun again, once. A third way is seen on the Linux CI
+   now and then and is not understood: the document comes within milliseconds, and nothing follows
+   for good — twice in one window once, the second time after that window had been begun again. The
+   story of such an opening is in the run's log, a line for each step. Forty-five
    seconds after the editor took the document, a window still at that picture — nothing typed, no
    window of the editor's up, not a chart's data — loads the same document again; it comes back with
    `again=1` in its address, so it is done once. A window keeps the story of its opening (the editor's
@@ -167,7 +166,12 @@ assistance — see README, "AI tools"):
    that taking in the editor's place, and one that is not answered for four seconds, or of which nothing
    comes for as long, or that fails, is asked again, twice at most, the editor being given the file
    whole. What was asked of such a file, and what came of it, is in the story of the window
-   (public/edit/boot.js; e2e/startup-stalled-program.e2e.ts, which fails without this).
+   (public/edit/boot.js; e2e/startup-stalled-program.e2e.ts, which fails without this). This was
+   not the third way, at least not the whole of it: in the first Linux run with this in place an
+   opening was begun again, and in its story the program had been taken whole in 390 milliseconds
+   and the document five milliseconds after that. What the editor waited for then is not known. One
+   thing it waits for at that point is to be told that the whole of its engine has come (sdk-all.js,
+   which the editor loads by itself), and of that the story said nothing.
  - Every save the user asks for is in the file. The editor sends what is typed to the document
    service by itself two seconds after the last keystroke (that is upstream's autosave, on with
    co-editing), and no file is written for that; a save asked for while it is under way is not started
