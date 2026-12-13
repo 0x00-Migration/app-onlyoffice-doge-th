@@ -19,9 +19,14 @@ assistance — see README, "AI tools"):
    script — five insertions per page (vendor/patches/0001-editor-page-boot-script.patch).
  - The editor's own scripts are run in the order they are asked for (public/edit/modules.js): the
    asking is left to RequireJS, a script runs once the scripts requested before it have run, a
-   request that fails or hangs is made again, and the loading is not given up on by time. Without
-   this, a script could run before what it needs was defined, which left the page at its loading
-   picture for good. What the start script says while the editor loads slowly, or cannot, is in the
+   request that fails is made again at once, and one of which nothing comes is asked for again
+   after ten seconds, the first asking not being given up: whichever answer comes first is used,
+   so an answer that is only slow costs nothing, and one that never comes costs ten seconds and
+   not the minute it did (seen on the Linux CI, on a page that had just been begun again). The
+   loading is given up only after sixty seconds with no answer at all, and not by RequireJS's
+   time (e2e/startup-unanswered-script.e2e.ts, which fails without this). Without this, a script
+   could run before what it needs was defined, which left the page at its loading picture for
+   good. What the start script says while the editor loads slowly, or cannot, is in the
    language of the interface, as is everything else it says (public/edit/boot.js).
  - The document service's dependency loading (vendor/patches/0002-axios-from-the-application-
    dependencies.patch) and the version it reports (vendor/patches/0003-version-of-the-package.patch).
@@ -158,14 +163,19 @@ assistance — see README, "AI tools"):
    came and was not told of is provided for by the start script's telling of it
    (e2e/startup-untold-script.e2e.ts), and one that does not come by this
    (e2e/startup-uncome-script.e2e.ts); each fails without it. In the Linux runs with this in place
-   it was met twice, in five runs (739 tests), and each time the window was back once the opening was begun
-   again. One thing is still slow: the editor page brings itself up with some hundreds of
-   scripts asked for in parallel, and when the runtime does not answer one of them the start
-   script asks again only after sixty seconds (four times at most, and then says so); in that
-   minute the window looks hung. In the last five Linux runs (739 tests) a request that was
-   not answered came three times, and this was one of them. In the last two of them (152 tests
-   each) one test passed on its second attempt: one at the moment a window of the editor's was
-   opened (the driver's "the page went away"), and one in that minute. Forty-five
+   it was met four times, in eleven runs (1613 tests), and each time the window was back once the opening was begun
+   again. In eleven Linux runs with the scripts in the story (1613 tests) a request that was
+   not answered came five times: four of the editor's own sdk-all.js, and one of the some
+   hundreds the editor page brings itself up with, on a page that had just been begun again,
+   where the start script then waited sixty seconds before asking again (it asks after ten
+   now). In the last four of them (157 tests each) one or two tests passed on their second
+   attempt, each read in its evidence: one was this stall falling on a regression that assumes
+   no opening is begun again (the window was begun again at ten seconds and the document
+   opened; the test's assumption is what did not hold); the others are the driver's "the page
+   went away" at the moment a window is opened, a download's status read a moment before it
+   was written, a window that took longer than five seconds to be resized, and one asking
+   again more than a test counts on a slow runner — none of them in what the last two rounds
+   changed. Forty-five
    seconds after the editor took the document, a window still at that picture — nothing typed, no
    window of the editor's up, not a chart's data — loads the same document again; it comes back with
    `again=1` in its address, so it is done once. On that page nothing is begun again: a script of the
@@ -219,6 +229,15 @@ assistance — see README, "AI tools"):
    completed by the backend's own save, the one closing a window goes by, which has every editor hand in
    what it holds and has the service write the file from what it has (public/edit/boot.js;
    e2e/save-during-push.e2e.ts, e2e/save-in-a-row.e2e.ts, each of which fails without this).
+ - What the user types in the spreadsheet's name box is kept. The editors' app code writes the
+   name of the selection into the box each time the engine reports it, whenever that is — also
+   while the user is in the box typing where to go — and what was typed is gone: Enter then goes
+   to the cell that was selected all along. It is the only thing in the editors' app code that
+   writes in the box, and a window was seen once on macOS, in a run of the regressions, with the
+   box back at "A1" after "A60" had been typed into it and Enter pressed. While the box has the
+   focus nothing is written into it; a name reported then is written in when the user leaves the
+   box without going anywhere (public/edit/boot.js; e2e/sse-name-box.e2e.ts, which fails
+   without this).
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
    instead (public/edit/boot.js).
