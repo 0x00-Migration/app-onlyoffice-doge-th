@@ -78,8 +78,10 @@ jobs:
             # (startup-scripts), a document whose fonts come late (startup-slow-fonts), one whose
             # first opening never ends (startup-stalled-open), ones whose requests end without the editor
             # being told of it or are not answered the first time (startup-lost-answer,
-            # startup-silent-answer), saves that the editor does not start or does not write a file for
-            # (save-during-push, save-in-a-row), then the list page in one window.
+            # startup-silent-answer), a font engine's program that is not answered, does not end coming
+            # or fails the first time (startup-stalled-program), saves that the editor does not start or
+            # does not write a file for (save-during-push, save-in-a-row), then the list page in one
+            # window.
             standalone: >-
               e2e/responsive.e2e.ts
               e2e/startup-retry.e2e.ts
@@ -89,6 +91,7 @@ jobs:
               e2e/startup-stalled-open.e2e.ts
               e2e/startup-lost-answer.e2e.ts
               e2e/startup-silent-answer.e2e.ts
+              e2e/startup-stalled-program.e2e.ts
               e2e/save-during-push.e2e.ts
               e2e/save-in-a-row.e2e.ts
               e2e/recovery.e2e.ts

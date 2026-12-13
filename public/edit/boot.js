@@ -246,6 +246,119 @@ const look = setInterval(() => {
   }
 }, LOOK_EVERY)
 
+// The engine's programs: files of WebAssembly that the editor takes with fetch, and what is done about
+// one that does not come. The font engine's (fonts.wasm, three and a half megabytes) is taken as the
+// editor is made, and the editor does not open the document before that engine is running. It waits for
+// it without an end and asks for it once: a taking that fails, or that never comes to its end, is an
+// opening that stays at its loading picture for good. This runtime has no compiling of a file while it
+// comes (WebAssembly.instantiateStreaming is not in it), so the editor takes such a file whole and has
+// it compiled from the whole; that is done here, in the editor's place and just as it does it.
+// Of the stalls seen on the Linux CI one kind was not understood: the document came within
+// milliseconds, and nothing followed, with nothing more asked for. A window in which the taking of this
+// file stands still looks just so (made so on macOS: the answer never comes, or it begins and does not
+// end), and the stories of those openings did not say whether it was this, for a taking of this kind
+// was not in them. It is now.
+// So, until the document is ready, a fetch for one of those files is kept by this script: one that is
+// not answered for ASK_AGAIN_AFTER, or of which no part comes for as long, or that fails, is asked
+// again, twice at most; the editor is given an answer with the file whole in it.
+
+// Whether a fetch is for one of the engine's programs.
+function isProgram(url) {
+  return typeof url === 'string' && /\.wasm(?:[?#].*)?$/i.test(url)
+}
+
+function programName(url) {
+  return url.slice(url.lastIndexOf('/') + 1).replace(/[?#].*$/, '')
+}
+
+const nativeFetch = window.fetch
+{
+  if (typeof nativeFetch === 'function') {
+    window.fetch = function (input, init) {
+      // Only a file asked for by its address, without a way of its own to be let go of, is kept.
+      if (documentReady || typeof input !== 'string' || !isProgram(input) || !init || init.signal) return nativeFetch.apply(this, arguments)
+      return takeTheProgram(this, input, init)
+    }
+  }
+}
+
+// A program taken whole and given to the editor as an answer with the file in it. A look that comes
+// long after the one before it (the page was busy) says nothing about the taking: the next one does.
+function takeTheProgram(context, url, init) {
+  const name = programName(url)
+  return new Promise((resolve, reject) => {
+    let asks = 0
+    const ask = () => {
+      asks++
+      const control = new AbortController()
+      const began = performance.now()
+      // Whether the answer began, how much of the file came and when the last of it did: an asking is
+      // let go of when nothing has come for ASK_AGAIN_AFTER.
+      let answered = false
+      let came = 0
+      let progressAt = began
+      let looked = began
+      note(asks === 1 ? `asked for the program ${name}` : `the program ${name} is asked again`)
+      const watch = setInterval(() => {
+        const now = performance.now()
+        const late = now - looked > 1000
+        looked = now
+        if (!late && now - progressAt >= ASK_AGAIN_AFTER) control.abort()
+      }, LOOK_EVERY)
+      // Said when this asking is let go of, whatever becomes of what it waits for.
+      const letGo = new Promise((resolve, reject) => control.signal.addEventListener('abort', () => reject(new Error('AbortError')), { once: true }))
+      const untilLetGo = (waiting) => Promise.race([waiting, letGo])
+      const take = async () => {
+        const response = await untilLetGo(nativeFetch.call(context, url, Object.assign({}, init, { signal: control.signal })))
+        answered = true
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status })
+        const parts = []
+        if (response.body) {
+          const reader = response.body.getReader()
+          for (; ;) {
+            const { done, value } = await untilLetGo(reader.read())
+            if (done) break
+            parts.push(value)
+            came += value.length
+            progressAt = performance.now()
+          }
+        } else {
+          parts.push(new Uint8Array(await untilLetGo(response.arrayBuffer())))
+          came = parts[0].length
+        }
+        const file = new Uint8Array(came)
+        let at = 0
+        for (const part of parts) {
+          file.set(part, at)
+          at += part.length
+        }
+        return new Response(file, { status: 200, statusText: 'OK', headers: response.headers })
+      }
+      take().then((answer) => {
+        clearInterval(watch)
+        note(`the program ${name} is taken whole, ${came} bytes, ${Math.round(performance.now() - began)} ms after it was asked for`)
+        resolve(answer)
+      }, (error) => {
+        clearInterval(watch)
+        const told = String((error && error.message) || error).slice(0, 80)
+        if (asks > ASK_AGAIN_TIMES) {
+          note(`the program ${name} is not taken in ${asks} askings (${told}): the editor is told that it failed`)
+          reject(error)
+          return
+        }
+        const stood = error && error.status ? `the program ${name} answered ${error.status}`
+          : came > 0 ? `the program ${name} stopped coming after ${came} of its bytes`
+            : answered ? `the program ${name} answered, and none of it came for ${ASK_AGAIN_AFTER / 1000} seconds`
+              : control.signal.aborted ? `no answer to the program ${name} for ${ASK_AGAIN_AFTER / 1000} seconds`
+                : `the program ${name} failed`
+        note(`${stood} (${told}): it is asked again`)
+        ask()
+      })
+    }
+    ask()
+  })
+}
+
 // A save the user asks for (the Save button, Ctrl+S), and what this script does so that the file is
 // written every time. The editor sends what is typed to the document service first, and asks it to
 // write the file only once the service has taken the changes. Two things of the editor's own came
