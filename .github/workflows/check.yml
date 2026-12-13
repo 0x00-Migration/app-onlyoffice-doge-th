@@ -82,7 +82,8 @@ jobs:
             # or fails the first time (startup-stalled-program), a script of the editor's own that it is
             # not told has come (startup-untold-script) or is never answered at all (startup-uncome-script),
             # saves that the editor does not start or does not write a file for (save-during-push,
-            # save-in-a-row), then the list page in one window.
+            # save-in-a-row), then the list page in one window. One begun again that still does not open
+            # is in the job of the list and the editors' everyday actions, for the length of this one.
             standalone: >-
               e2e/responsive.e2e.ts
               e2e/startup-retry.e2e.ts
@@ -118,6 +119,11 @@ jobs:
               e2e/pe-slide-frame.e2e.ts
               e2e/pe-repaint.e2e.ts
               e2e/chart-data.e2e.ts
+            # In a standalone session, an opening that was begun again and still does not open: the
+            # window says so, and one that opens after all says no more (startup-open-timeout). Its six
+            # tests take the better part of a minute each, so they are here and not in the core job,
+            # which is the longest of the four.
+            standalone: e2e/startup-open-timeout.e2e.ts
           - name: core features and the Chinese labels, Chinese
             group: zh-core
             lang: zh_CN.UTF-8

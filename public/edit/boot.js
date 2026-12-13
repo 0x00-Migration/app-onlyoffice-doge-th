@@ -789,29 +789,44 @@ function openInEditor() {
 // any other message) or for one that has said why it stopped. The page that comes back knows of it by its
 // address (the storage of a session does not outlast a reload on this runtime).
 const OPENING_TOO_LONG = 45000
-// How long a script of the editor's may be out without coming before the opening is begun again. On the
-// Linux CI the largest of them comes in a second and a half. No story yet says that one was out for
-// good; it is what an opening that does not end would look like if it were so, and it is not waited
-// for. A machine slow enough to take longer than this is begun again once, and then left alone for as
-// long as it takes.
-const SCRIPT_COMES_WITHIN = 15000
+// How long a script of the editor's may be out without coming before the opening is begun again. This
+// is the way of an opening that does not end on the Linux CI: the story of one of them, read whole,
+// has the editor ask for the whole of its engine (sdk-all.js, nine and a half megabytes) as soon as it
+// is up, the other three scripts come within four hundred milliseconds, the font engine run and the
+// document be taken — and sixteen seconds later nothing of sdk-all.js has come. Begun again, the
+// window opens. Asked for, it has come in under two seconds in each opening whose story is in the logs
+// of the Linux CI (eighteen, in three runs), so this is not waited for longer. A machine slow enough to
+// take longer than this is begun again once, and then left alone for as long as it takes.
+const SCRIPT_COMES_WITHIN = 10000
+// On a page that is itself the beginning again of an opening nothing is begun again: the user is told
+// to close the window and open the document again (nothing was typed, nothing is lost). A script is
+// waited for this long there — three times what began the opening again — so that a slow machine is
+// not told of a document that then opens; when a document opens, the window's message goes as it
+// does whenever one does (onDocumentReady).
+const SAID_AFTER = 30000
 const RESTARTED = 'onlyoffice:opening-started-again'
+function openingTookTooLongText() {
+  return t('文档打开超时，请关闭窗口后重新打开。', 'The document took too long to open. Close this window and open it again.')
+}
 function watchTheOpening() {
-  if (params.get('again') === '1') return
+  const begunAgain = params.get('again') === '1'
   const since = Date.now()
   const watch = setInterval(() => {
     if (documentReady) return clearInterval(watch)
     const notCome = scriptNotCome()
-    const scriptLate = Boolean(notCome && notCome.forTime >= SCRIPT_COMES_WITHIN)
+    const scriptLate = Boolean(notCome && notCome.forTime >= (begunAgain ? SAID_AFTER : SCRIPT_COMES_WITHIN))
     if (!documentTaken || chartId || (Date.now() - since < OPENING_TOO_LONG && !scriptLate)) return
     clearInterval(watch)
     const shown = (e) => e.getBoundingClientRect().width > 0
     const api = window.Asc && window.Asc.editor
     if (modified || (api && typeof api.isDocumentModified === 'function' && api.isDocumentModified())) return
     if (![...document.querySelectorAll('.asc-loadmask')].some(shown) || [...document.querySelectorAll('.asc-window')].some(shown)) return
+    const said = begunAgain
+      ? ', on a page that is itself the beginning again of the opening: the opening is given up, and the user is told'
+      : ': the opening is started again'
     note(scriptLate
-      ? `the editor's script ${notCome.name} has not come ${Math.round(notCome.forTime / 1000)} seconds after it was asked for: the opening is started again`
-      : 'still at its loading picture 45 seconds after the editor took the document: the opening is started again')
+      ? `the editor's script ${notCome.name} has not come ${Math.round(notCome.forTime / 1000)} seconds after it was asked for${said}`
+      : `still at its loading picture 45 seconds after the editor took the document${said}`)
     note(`scripts asked for: ${JSON.stringify(scriptsAsked.map((kept) => [kept.name, kept.came ? 'came' : 'out']))}`)
     // The last requests of the opening, done or not, with what each came to: said when an opening is given
     // up on, for the story does not otherwise tell a request that was not answered from one whose answer
@@ -830,6 +845,10 @@ function watchTheOpening() {
         .slice(-6)
         .map((record) => [record.name.slice(-22), record.over ? 'done' : `out, state ${record.request.readyState}`, record.request.status, size(record.request), record.by, record.told, record.asks]),
     )}`)
+    if (begunAgain) {
+      say(openingTookTooLongText())
+      return
+    }
     try {
       localStorage.setItem(`${RESTARTED}:${documentId}`, JSON.stringify(timeline.slice(-60)))
     } catch {
