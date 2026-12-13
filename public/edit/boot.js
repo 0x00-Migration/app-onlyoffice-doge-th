@@ -364,6 +364,80 @@ function takeTheProgram(context, url, init) {
   })
 }
 
+// The scripts the editor loads by itself — the whole of its engine once more (sdk-all.js, nine and a
+// half megabytes: the largest thing a window takes), the font engine's, the chart styles', the packing
+// engine's — and how the editor is told that one has come. It sets a handler as the onload property of
+// the script, as it does with its requests, and the document is not opened before the editor is told
+// that the first of them has come: that is one of the four things it waits for once the document is
+// taken. The way of its not being told of the end of a request was seen on the Linux CI, and has not
+// been seen since each such way was wrapped and kept here; a window that took its document and then did
+// nothing for good was seen there again with the engine's program guarded (the opening begun again, once
+// after 45 seconds, as the last resort does), so this is done for these scripts as it is for requests.
+// A handler set on a script is wrapped once, the wrapper being what the runtime is given, and kept by
+// this script; a listener of this script's own is on the script's load; a load that reaches the script
+// without the editor's handler having run is passed on to the editor. What was asked for of such
+// scripts, and how each came, is in the story of the window.
+
+// The scripts whose handler the editor set, by the element: with it the editor's handler, the wrapper the
+// runtime has, this script's listener, and whether the editor was told.
+const scriptHandlers = new WeakMap()
+{
+  const prototype = window.HTMLScriptElement && window.HTMLScriptElement.prototype
+  // The way a script's onload has on its own chain, which a script without a kept handler keeps.
+  let way = prototype ? Object.getOwnPropertyDescriptor(prototype, 'onload') : null
+  for (let object = prototype; object && !way; object = Object.getPrototypeOf(object)) way = Object.getOwnPropertyDescriptor(object, 'onload')
+  if (prototype && way && typeof way.get === 'function' && typeof way.set === 'function') {
+    try {
+      Object.defineProperty(prototype, 'onload', {
+        configurable: true,
+        get() {
+          const kept = scriptHandlers.get(this)
+          return kept ? kept.told : way.get.call(this)
+        },
+        set(handler) {
+          const before = scriptHandlers.get(this)
+          if (before) {
+            this.removeEventListener('load', before.mine)
+            scriptHandlers.delete(this)
+          }
+          if (typeof handler !== 'function') {
+            way.set.call(this, handler)
+            return
+          }
+          const script = this
+          const src = String(script.src || '')
+          const name = src.slice(src.lastIndexOf('/') + 1).replace(/[?#].*$/, '')
+          const asked = performance.now()
+          // Kept only while the document opens: it says so in the story then.
+          const noted = !documentReady
+          // Said once of a script that came: whether the editor was told of it before this script did it.
+          const kept = { told: null, mine: null, came: false }
+          kept.told = function (event) {
+            if (kept.came) return
+            kept.came = true
+            if (noted) note(`had the editor's script ${name} after ${Math.round(performance.now() - asked)} ms: the editor was told of it`)
+            return handler.call(this, event)
+          }
+          kept.mine = (event) => {
+            if (kept.came) return
+            kept.came = true
+            if (noted) note(`had the editor's script ${name} after ${Math.round(performance.now() - asked)} ms, but the editor was not told of it: it is told now`)
+            return handler.call(script, event)
+          }
+          // The runtime has the wrapper first, so that its telling of the load comes before this script's
+          // look at whether it did.
+          scriptHandlers.set(script, kept)
+          way.set.call(this, kept.told)
+          script.addEventListener('load', kept.mine)
+          if (noted) note(`the editor asked for its script ${name}`)
+        },
+      })
+    } catch {
+      // Scripts are loaded as they always were, without this script's keeping.
+    }
+  }
+}
+
 // A save the user asks for (the Save button, Ctrl+S), and what this script does so that the file is
 // written every time. The editor sends what is typed to the document service first, and asks it to
 // write the file only once the service has taken the changes. Two things of the editor's own came
