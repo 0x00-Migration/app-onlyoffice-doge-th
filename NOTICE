@@ -150,7 +150,12 @@ assistance — see README, "AI tools"):
  - An opening that still does not end is begun again, once. A third way is seen on the Linux CI
    now and then and is not understood: the document comes within milliseconds, and nothing follows
    for good — twice in one window once, the second time after that window had been begun again. The
-   story of such an opening is in the run's log, a line for each step. Forty-five
+   story of such an opening is in the run's log, a line for each step. It is begun again sooner when
+   a script of the editor's has been out for fifteen seconds (on the Linux CI the largest of them comes
+   in a second and a half): that a script did not come is one of two ways such an opening can be
+   explained, and no story says yet which of the two it was (e2e/startup-uncome-script.e2e.ts, which
+   fails without this). In the runs on the Linux CI so far this way was met about once in a run;
+   whether what is done against it now is enough is not yet known. Forty-five
    seconds after the editor took the document, a window still at that picture — nothing typed, no
    window of the editor's up, not a chart's data — loads the same document again; it comes back with
    `again=1` in its address, so it is done once. A window keeps the story of its opening (the editor's
@@ -178,8 +183,9 @@ assistance — see README, "AI tools"):
    themes, and the document is not opened before it is told that the first has come: one of the four
    things it waits for once the document is taken. The way of its not being told of the end of a
    request was seen on the Linux CI and has not been seen since each such way was wrapped and kept; the
-   same is done for these handlers, and each script's being asked for and coming is in the story of the
-   window (public/edit/boot.js; e2e/startup-untold-script.e2e.ts, which fails without this). Whether
+   same is done for these handlers; each script's being asked for and coming, and the font engine's
+   running, are in the story of the window (public/edit/boot.js;
+   e2e/startup-untold-script.e2e.ts, which fails without this). Whether
    the third way is this is not known: in the one story of it that is whole the program had been taken
    whole and the document had come, and of the scripts it said nothing.
  - Every save the user asks for is in the file. The editor sends what is typed to the document
