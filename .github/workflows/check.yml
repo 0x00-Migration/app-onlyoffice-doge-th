@@ -78,7 +78,8 @@ jobs:
             # (startup-scripts), a document whose fonts come late (startup-slow-fonts), one whose
             # first opening never ends (startup-stalled-open), ones whose requests end without the editor
             # being told of it or are not answered the first time (startup-lost-answer,
-            # startup-silent-answer), then the list page in one window.
+            # startup-silent-answer), a save that goes on although the editor is not told of the answer
+            # to its changes (save-lost-answer), then the list page in one window.
             standalone: >-
               e2e/responsive.e2e.ts
               e2e/startup-retry.e2e.ts
@@ -88,6 +89,7 @@ jobs:
               e2e/startup-stalled-open.e2e.ts
               e2e/startup-lost-answer.e2e.ts
               e2e/startup-silent-answer.e2e.ts
+              e2e/save-lost-answer.e2e.ts
               e2e/recovery.e2e.ts
           - name: the list and the editors' everyday actions, English
             group: en-more

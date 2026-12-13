@@ -65,8 +65,10 @@ window.addEventListener('unhandledrejection', (event) => {
 // be told by a handler it sets as a property of the request, and that had not run. In the other, the
 // request was not answered at all: fifteen fonts were asked at once, fourteen came back in twenty
 // milliseconds, and the fifteenth never did. So, until the document is ready:
-//  - every request has a listener of this script's own on its load event, next to the editor's handler
-//    (since it has, the first kind was not seen again on the Linux CI; why that is, is not known);
+//  - each way the editor has of being told of a request is wrapped here, once, and kept by this script
+//    (and every request has a listener of this script's own on its events). With that the first kind was
+//    not seen again on the Linux CI; why that is lies inside the runtime and is not known. A listener
+//    alone did not prevent it: with one and no wrapper it was seen four times in four groups.
 //  - four times a second the requests still out are looked at. One that is done without the editor
 //    having been told is told of by this script. One that is not answered for four seconds is asked
 //    again, on the same request object (so what the editor set on it stands), twice at most, and for
@@ -97,9 +99,13 @@ window.addEventListener('unhandledrejection', (event) => {
   }
 }
 
-// What the editor asked for, newest last, with how each request stands: looked at while the document
-// opens (below) and read when an opening is given up on (watchTheOpening).
+// What the editor asked for while the document opens, newest last, with how each request stands: looked
+// at while the document opens (below) and read when an opening is given up on (watchTheOpening).
 const requests = []
+// The requests not ended yet, at any time, kept by this script: with each its wrappers, and so what the
+// editor set on it (said above). A record holds its request, and with it the answer, so it is let go of
+// as soon as the request has ended.
+const active = new Set()
 
 // How long a request of an opening may be out without an answer before it is asked again, and how often
 // that is done; how often the requests still out are looked at.
@@ -119,16 +125,23 @@ function watchRequest(request, spec, body) {
     request, spec, body, name, turn, noted, at: performance.now(), asks: request.bootAsks || 1,
     over: false, failed: false, state: 0, status: 0, by: '', told: '', ways: null, heard: null, handed: null,
   }
+  active.add(record)
   const heard = (record.heard = {})
   const handed = (record.handed = {})
   const ways = (record.ways = {})
-  requests.push(record)
+  // Kept only while the document opens: a record holds its request, and with it the answer.
+  if (!documentReady) requests.push(record)
   if (noted) note(`asked ${name}`)
-  // This script's own listener, next to the editor's handler (said above).
+  // A listener of this script's own, next to the editor's handler (said above). It was there in every
+  // Linux run that showed no stall of the first kind, so it stays.
   request.addEventListener('load', () => {})
   for (const type of ['error', 'abort', 'timeout']) {
     request.addEventListener(type, () => {
-      if (mine() && !record.over) record.failed = true
+      if (mine() && !record.over) {
+        record.failed = true
+        record.over = true
+        active.delete(record)
+      }
     })
   }
   for (const way of ['onload', 'onreadystatechange']) {
@@ -162,6 +175,7 @@ function unheardOf(record) {
 function settle(record) {
   const { request, noted, name } = record
   record.over = true
+  active.delete(record)
   record.state = 4
   record.status = request.status
   record.told = Object.keys(record.ways)
@@ -195,6 +209,7 @@ function askAgain(record) {
   const { request, spec } = record
   note(`no answer to ${record.name} for ${Math.round((performance.now() - record.at) / 1000)} seconds: it is asked again`)
   record.over = true
+  active.delete(record)
   request.bootAsks = record.asks + 1
   // The way the editor asks, on the same request object, so that what it set on it stands (its ways of
   // being told, the kind of answer it expects); what it asked of the request is asked again.
@@ -208,7 +223,11 @@ function askAgain(record) {
 // before it (the page was busy) says nothing about a request: the next one does.
 let lookedAt = 0
 const look = setInterval(() => {
-  if (documentReady) return clearInterval(look)
+  if (documentReady) {
+    clearInterval(look)
+    requests.length = 0
+    return
+  }
   const now = performance.now()
   const late = now - lookedAt > 1000
   lookedAt = now
@@ -226,6 +245,83 @@ const look = setInterval(() => {
     else if (now - record.at >= ASK_AGAIN_AFTER && mayAskAgain(record)) askAgain(record)
   }
 }, LOOK_EVERY)
+
+// The editor's connection to the document service: a WebSocket made by the editor's own client, on which
+// it is told by handlers it sets as properties, as with its requests. Those are wrapped and kept as the
+// ways of being told of a request are, and an event of the connection that reaches the page without the
+// editor's way of being told of it having run is passed on by this script. A save asked for while the
+// editor still had changes to send was seen — on the Linux CI, and once on macOS — to end after the
+// changes had been sent: the document service's answer had reached the page without the editor, which
+// went on waiting for it, so that nothing was saved again in that window. What is said over the
+// connection of a save is said to the page's console too.
+{
+  const Native = window.WebSocket
+  if (typeof Native === 'function') {
+    const made = function (url, protocols) {
+      const socket = protocols === undefined ? new Native(url) : new Native(url, protocols)
+      watchSocket(socket)
+      return socket
+    }
+    made.prototype = Native.prototype
+    for (const name of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) made[name] = Native[name]
+    try {
+      window.WebSocket = made
+    } catch {
+      // The connection is made without this script's watching, as it always was.
+    }
+  }
+}
+
+function saidOfSave(data, way) {
+  if (typeof data !== 'string') return
+  const found = /"type":"([A-Za-z]+)"/.exec(data)
+  if (found && /save/i.test(found[1])) console.log(`[boot] ${way === 'in' ? 'the document service said' : 'asked the document service'}: ${found[1]}`)
+}
+
+const SOCKET_WAYS = [['onopen', 'open'], ['onclose', 'close'], ['onmessage', 'message'], ['onerror', 'error']]
+
+function watchSocket(socket) {
+  // How often each of the editor's ways of being told has run, and the event this script passed on by it.
+  const ran = {}
+  const passed = {}
+  const ways = {}
+  const send = socket.send
+  socket.send = function (data) {
+    saidOfSave(data, 'out')
+    return send.call(this, data)
+  }
+  for (const [way, type] of SOCKET_WAYS) {
+    ran[way] = 0
+    socket.addEventListener(type, (event) => {
+      const before = ran[way]
+      if (type === 'message') saidOfSave(event.data, 'in')
+      // Looked at when this event's dispatch is over: the editor is told of an event in that dispatch.
+      Promise.resolve().then(() => {
+        if (ran[way] !== before || !ways[way] || socket[way] !== ways[way]) return
+        ways[way].call(socket, event)
+        // From now on the event's own dispatch, if the runtime still makes it, is not the editor's twice.
+        passed[way] = event
+      })
+    })
+  }
+  // The editor sets its ways of being told as it makes the socket; they are wrapped once it has.
+  Promise.resolve().then(() => {
+    for (const [way] of SOCKET_WAYS) {
+      const handler = socket[way]
+      if (typeof handler !== 'function') continue
+      ways[way] = function (event) {
+        // Passed on already, by this script, for this very event: the editor is not told of it twice.
+        if (passed[way] && event === passed[way]) {
+          passed[way] = null
+          return
+        }
+        ran[way]++
+        return handler.call(this, event)
+      }
+      socket[way] = ways[way]
+    }
+  })
+}
 
 // The document is given back before the window goes on from it: the backend forgets this window, and the
 // session of the document ends with its last window — the next window to open the document waits for the
@@ -338,11 +434,22 @@ function watchTheOpening() {
     if (modified || (api && typeof api.isDocumentModified === 'function' && api.isDocumentModified())) return
     if (![...document.querySelectorAll('.asc-loadmask')].some(shown) || [...document.querySelectorAll('.asc-window')].some(shown)) return
     note('still at its loading picture 45 seconds after the editor took the document: the opening is started again')
-    note(`requests still out: ${JSON.stringify(
+    // The last requests of the opening, done or not, with what each came to: said when an opening is given
+    // up on, for the story does not otherwise tell a request that was not answered from one whose answer
+    // did not reach the editor.
+    const size = (request) => {
+      try {
+        const answer = request.response
+        return answer ? (answer.byteLength ?? answer.size ?? (typeof answer === 'string' ? answer.length : -2)) : -1
+      } catch {
+        return -3
+      }
+    }
+    note(`last requests: ${JSON.stringify(
       requests
-        .filter((record) => !record.over)
+        .filter((record) => record.noted || !record.over)
         .slice(-6)
-        .map((record) => [record.name.slice(-24), record.state, record.by, record.asks]),
+        .map((record) => [record.name.slice(-22), record.over ? 'done' : `out, state ${record.request.readyState}`, record.request.status, size(record.request), record.by, record.told, record.asks]),
     )}`)
     try {
       localStorage.setItem(`${RESTARTED}:${documentId}`, JSON.stringify(timeline.slice(-60)))
