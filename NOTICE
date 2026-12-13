@@ -133,14 +133,56 @@ assistance — see README, "AI tools"):
    opening the file" and kept the other two at their loading picture (public/edit/boot.js;
    e2e/startup-slow-fonts.e2e.ts). A session in which no editor ever loaded the document is settled as
    clean on that timeout too (public/edit/boot.js, src/backend/sessions.ts).
- - An opening that does not end is begun again, once. On a loaded machine the runtime gives no answer
-   now and then to one of the editor's requests (which one has not been caught in the act), and the
-   editor waits for it for good at its loading picture. Forty-five seconds after the editor took the
-   document, a window still at that picture — nothing typed, no window of the editor's up, not a
-   chart's data — loads the same document again; it comes back with `again=1` in its address, so it is
-   done once. A window keeps the story of its opening (the editor's events, its own requests and how
-   each ended), and the story of the opening that was begun again, which the tests report (public/
-   edit/boot.js; e2e/startup-stalled-open.e2e.ts).
+ - An opening is not left to the editor's being told of its requests. On a loaded Linux machine an
+   opening now and then stayed at its loading picture for good after the editor took the document. In
+   the stories of those openings, a request had ended — its end had reached the request object — and the
+   editor was not told of it: it waits to be told by a handler it sets as a property of the request, and
+   that had not run. In others fifteen fonts were asked at once, fourteen came back in twenty
+   milliseconds, and the fifteenth never did (one and the same font file, five times). Until the
+   document is ready, each way the editor has of being told of a request is wrapped once and kept by the
+   start script, and a request that ended without the editor having been told is told of; four times a
+   second the requests still out are looked at, and one not answered for four seconds is asked again on
+   the same request object, twice at most, for reading only. What the runtime may still deliver of an
+   end that this script has told of is not passed on twice (public/edit/boot.js;
+   e2e/startup-lost-answer.e2e.ts, e2e/startup-silent-answer.e2e.ts, each of which fails without this).
+   In two Linux runs since (119 and 120 tests) no opening was begun again, and five and six requests were
+   answered this way that otherwise would have stayed out.
+ - An opening that still does not end is begun again, once. A third way was seen on the Linux CI:
+   the document came within milliseconds, and nothing followed for good — twice in one window on the
+   last occasion, the second time after that window had been begun again. The font engine's program is
+   one thing the editor waits for at that point (next bullet); whether it was that in those is not
+   known. Forty-five
+   seconds after the editor took the document, a window still at that picture — nothing typed, no
+   window of the editor's up, not a chart's data — loads the same document again; it comes back with
+   `again=1` in its address, so it is done once. A window keeps the story of its opening (the editor's
+   events, its own requests and how each ended), and the story of the opening that was begun again,
+   which the tests report (public/edit/boot.js; e2e/startup-stalled-open.e2e.ts).
+ - A program of the engine that does not come is asked for again. The editor takes the font
+   engine's program (fonts.wasm, three and a half megabytes) as it is made, and does not open the
+   document before that engine is running: it asks once, waits without an end, and has no asking again,
+   so a taking that fails, or that never comes to its end, is an opening at its loading picture for
+   good. Made to stand still on macOS — the answer never comes, or it begins and does not end — a
+   window looks as those on the Linux CI did. This runtime has no compiling of a file while it comes,
+   so the editor's taking of it is a taking whole; until the document is ready the start script does
+   that taking in the editor's place, and one that is not answered for four seconds, or of which nothing
+   comes for as long, or that fails, is asked again, twice at most, the editor being given the file
+   whole. What was asked of such a file, and what came of it, is in the story of the window
+   (public/edit/boot.js; e2e/startup-stalled-program.e2e.ts, which fails without this).
+ - Every save the user asks for is in the file. The editor sends what is typed to the document
+   service by itself two seconds after the last keystroke (that is upstream's autosave, on with
+   co-editing), and no file is written for that; a save asked for while it is under way is not started
+   — the editor goes on waiting for the service, reports the document as not modified, and the file is
+   without the last of what was typed. It was seen on the Linux CI, in a presentation, three
+   milliseconds after the editor's own sending began, and on macOS. The service also stamps each taking
+   of changes with whole seconds, and the editor asks for the file to be written only when that stamp is
+   later than the one of the last writing: two saves with typing between them, in one second, and the
+   second takes the changes and writes nothing. The editor's save is one function with two names (Ctrl+S
+   is answered by the editor itself, the button and the menu by the editors' app code); both are
+   wrapped. A save the editor did not start, with changes still to send, is asked for again once they
+   are sent. A save after which the service does not say that it wrote the file within four seconds is
+   completed by the backend's own save, the one closing a window goes by, which has every editor hand in
+   what it holds and has the service write the file from what it has (public/edit/boot.js;
+   e2e/save-during-push.e2e.ts, e2e/save-in-a-row.e2e.ts, each of which fails without this).
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
    instead (public/edit/boot.js).
