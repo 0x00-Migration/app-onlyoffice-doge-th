@@ -57,11 +57,19 @@ assistance — see README, "AI tools"):
    PageDown/PageUp, scrollbar drags), so the painted row numbers match the rows again
    (public/edit/boot.js). A scroll made any other way — a key, the name box, typing past the edge of the view —
    is told from the row numbers and the column letters of the sheet, which it always moves: once the engine
-   has stopped drawing they are compared with what they were, and when many have moved the sheet is repainted
-   whole. The editor's area is made a pixel narrower and the engine is asked to resize to it, then given its
+   has stopped drawing they are compared with what they were when a scroll's repaint last made the sheet
+   whole, and when they differ by twenty-four pixels — a letter and a half; choosing another cell moves
+   none of them, a scroll eight hundred and more — the sheet is repainted whole. The measure is not what
+   the sheet was the look before, nor what it is after a follow-up: a strip of the old view that the
+   engine draws late would then be taken as the measure and stay (seen once on macOS: after a jump by the
+   name box and back, the last two columns of the header kept the letters of the scrolled view), and a
+   scroll made in the moments between a follow-up and the next look would be taken for the sheet at rest.
+   The editor's area is made a pixel narrower and the engine is asked to resize to it, then given its
    width back and asked again, both in one turn of the page's script, so that nothing of it is seen; it is
-   done again as the engine's later drawing ends (public/edit/boot.js; the header's letters after such a
-   scroll are asserted to be those of open in e2e/sse-scroll.e2e.ts). After a repaint the sheet's canvases are drawn onto
+   done again half a second, 1.2 seconds and 2.5 seconds on as the engine's later drawing ends, the measure
+   staying, and what the watch decided is kept for a test to say (public/edit/boot.js; the header's
+   letters after such a scroll are asserted, once they have settled, to be those of open in
+   e2e/sse-scroll.e2e.ts). After a repaint the sheet's canvases are drawn onto
    themselves, which leaves them as they are and makes this runtime show them as they are.
  - The spreadsheet's copy, cut and paste are taken over where the key chords, the context menu and
    the toolbar all arrive (public/edit/spreadsheet-clipboard.js): upstream relies on clipboard events
@@ -163,19 +171,8 @@ assistance — see README, "AI tools"):
    came and was not told of is provided for by the start script's telling of it
    (e2e/startup-untold-script.e2e.ts), and one that does not come by this
    (e2e/startup-uncome-script.e2e.ts); each fails without it. In the Linux runs with this in place
-   it was met four times, in eleven runs (1613 tests), and each time the window was back once the opening was begun
-   again. In eleven Linux runs with the scripts in the story (1613 tests) a request that was
-   not answered came five times: four of the editor's own sdk-all.js, and one of the some
-   hundreds the editor page brings itself up with, on a page that had just been begun again,
-   where the start script then waited sixty seconds before asking again (it asks after ten
-   now). In the last four of them (157 tests each) one or two tests passed on their second
-   attempt, each read in its evidence: one was this stall falling on a regression that assumes
-   no opening is begun again (the window was begun again at ten seconds and the document
-   opened; the test's assumption is what did not hold); the others are the driver's "the page
-   went away" at the moment a window is opened, a download's status read a moment before it
-   was written, a window that took longer than five seconds to be resized, and one asking
-   again more than a test counts on a slow runner — none of them in what the last two rounds
-   changed. Forty-five
+   it was met seven times, in nineteen runs (2939 tests), and each time the window was back once the opening was begun
+   again. In nineteen Linux runs with the scripts in the story (2939 tests) a request that was not answered came eight times: seven of the editor's own sdk-all.js, and one of the some hundreds the editor page brings itself up with, on a page that had just been begun again, where the start script then waited sixty seconds before asking again (it asks after ten now). In the eight runs since (two release runs of 157 tests and six diagnostic runs of the fifth round, 954 tests altogether) three tests passed on their second attempt: one window resize that took longer than five seconds, and two dead File clicks before the app pack was in. Both kinds are provided for now. The earlier retries were read in their evidence too. The last two runs (161 tests each) had no retries; one of them met two sdk-all.js stalls, and both windows recovered by beginning the opening again. Forty-five
    seconds after the editor took the document, a window still at that picture — nothing typed, no
    window of the editor's up, not a chart's data — loads the same document again; it comes back with
    `again=1` in its address, so it is done once. On that page nothing is begun again: a script of the
@@ -238,6 +235,16 @@ assistance — see README, "AI tools"):
    focus nothing is written into it; a name reported then is written in when the user leaves the
    box without going anywhere (public/edit/boot.js; e2e/sse-name-box.e2e.ts, which fails
    without this).
+ - A click on File made before the editor's app pack is in is kept. The editors ask for
+   main/code.js — about 1.5 to 2.8 megabytes of dialogs and settings — only once the editor
+   is up, and until it has run both the toolbar's tab handler and the left menu return without a
+   word. On a quick machine this is a moment; on a slow or busy one it is seconds, and ten or more
+   when this runtime leaves the request unanswered. It was met four times on the Linux CI, each in
+   a spreadsheet's window: twice in the File menu regression and twice in the image downloads. The
+   window now says that the menu is being loaded and does what was asked once the document and the
+   scripts are ready; the keyboard and the other file-menu entry points are kept too
+   (public/edit/boot.js; e2e/file-menu-early.e2e.ts holds the pack back in all three editors and
+   fails without this).
  - The Close/Back confirmation cannot discard an unsaved edit through upstream asc_undoAllChanges before
    the application's save-before-close handler runs. That confirmation now starts the application's save
    instead (public/edit/boot.js).
