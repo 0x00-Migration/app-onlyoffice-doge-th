@@ -1634,6 +1634,91 @@ function keepTheNameBoxTyped() {
   })
 }
 
+// The File menu of each editor is shown only once the app pack is in: code.js, the last of the editors' own
+// code — one and a half to three megabytes of dialogs and settings — which the editor asks for only when it is up.
+// Until it has come, a click on File does nothing at all: the toolbar's own handler of a tab's click returns
+// before the tab is activated (Toolbar.js, on LaunchController.isScriptLoaded), and so does the left menu
+// for anything that would show one of its file pages. On a quick machine that is a moment after the document
+// opens; on a slow or a busy one it is seconds, and this runtime now and then answers no request at all,
+// when it is ten seconds and more — on the Linux CI a click was dead for ten and for thirty seconds, four
+// times, each time in a spreadsheet's window, with the document open and nothing to say why. So a click on
+// File, and any other asking for a page of the file menu, made before the pack is in is kept: the window says
+// that the menu is being loaded, and what was asked for is done by itself the moment the scripts are.
+let theFileMenuWanted = null
+let theFileMenuSaid = ''
+function openTheFileMenuWhenItsScriptsAreIn(attempt = 0) {
+  const app = window.DE || window.PE || window.SSE
+  const prototype = app && app.Views && app.Views.LeftMenu && app.Views.LeftMenu.prototype
+  const launch = window.Common && Common.Controllers && Common.Controllers.LaunchController
+  const center = window.Common && Common.NotificationCenter
+  const show = prototype && prototype.showMenu
+  if (typeof show !== 'function' || !center || typeof center.on !== 'function' || !launch || typeof launch.isScriptLoaded !== 'function') {
+    // The left menu's view is part of what the editor loads to come up; a minute is waited for it.
+    if (attempt < 240) setTimeout(() => openTheFileMenuWhenItsScriptsAreIn(attempt + 1), 250)
+    return
+  }
+  // The editors' code shows the File menu only once the document is ready and the app pack is in.
+  const canBeShown = () => documentReady && launch.isScriptLoaded()
+  const keptForLater = (open) => {
+    if (theFileMenuWanted) return
+    theFileMenuWanted = open
+    theFileMenuSaid = t('正在准备“文件”菜单，请稍候。', 'The File menu is still being loaded. One moment.')
+    say(theFileMenuSaid, 'info')
+  }
+  const doWhatWasKept = () => {
+    const open = theFileMenuWanted
+    if (!open) return
+    // Said again when the document's becoming ready has cleared it.
+    if (!canBeShown()) {
+      if (message.textContent !== theFileMenuSaid) say(theFileMenuSaid, 'info')
+      return
+    }
+    theFileMenuWanted = null
+    note('the app pack is in: what was asked of the File menu is done as it was asked')
+    if (message.textContent === theFileMenuSaid) say('')
+    try {
+      open()
+    } catch (caught) {
+      note(`what was asked of the File menu could not be done: ${String((caught && caught.message) || caught).slice(0, 120)}`)
+    }
+  }
+  if (show.kept) {
+    doWhatWasKept()
+    return
+  }
+  // A click on the File tab. The toolbar binds its handler of the tabs' clicks when it is drawn, to the
+  // function as it is then, so it is not wrapped: the click is looked at on its way to the page instead.
+  document.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null
+      const tab = target && target.closest('.ribtab')
+      if (!tab || !tab.querySelector('a[data-tab="file"]') || canBeShown()) return
+      note('File was clicked before the app pack was in: the window says so, and the click is made again when it is')
+      keptForLater(() => {
+        const again = document.getElementById('file')
+        if (again) again.click()
+      })
+    },
+    true,
+  )
+  // Every other way of asking for a page of the file menu: the keyboard's, the save-as chord's, the
+  // header's print.
+  const kept = function (menu, opts) {
+    if (typeof menu !== 'string' || !/^file\b/.test(menu) || canBeShown()) return show.call(this, menu, opts)
+    note(`the File menu was asked for before the app pack was in (${menu}): the window says so, and it is opened when they are`)
+    keptForLater(() => show.call(this, menu, opts))
+  }
+  kept.kept = true
+  try {
+    prototype.showMenu = kept
+  } catch {
+    // The menu is then shown as the editors' code does it: not before the app pack is in.
+  }
+  center.on('script:loaded', doWhatWasKept)
+  doWhatWasKept()
+}
+
 // The cell styles gallery of the spreadsheet's toolbar is found laid out open when the editor loads:
 // its tiles cover the toolbar, the formula bar and the sheet, where they take the clicks meant for
 // what is drawn there, until some later layout step closes it. Close it right away, the way closing
@@ -2076,6 +2161,7 @@ function onMessage(event) {
     case 'onAppReady':
       editorReady = true
       note('the editor is up')
+      openTheFileMenuWhenItsScriptsAreIn()
       if (!chartId) takeOverDownloads()
       openInEditor()
       break
@@ -2102,6 +2188,7 @@ function onMessage(event) {
       protectUnsavedClose()
       watchUserSaves()
       say('')
+      openTheFileMenuWhenItsScriptsAreIn()
       redrawIcons()
       watchToolbarTabs()
       noticeInAbout()
@@ -2391,6 +2478,7 @@ async function main() {
   } catch {
     // Nothing is kept then.
   }
+  openTheFileMenuWhenItsScriptsAreIn()
   window.addEventListener('pagehide', () => console.log('[boot] pagehide', location.href))
   window.addEventListener('message', onMessage)
   if (chartId) {

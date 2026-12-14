@@ -125,13 +125,16 @@ jobs:
             # (startup-unanswered-script); what is typed in the spreadsheet's name box kept while the
             # engine reports the selection again (sse-name-box); an opening that the start script began
             # again for what is not the test's, begun afresh by the tests' helper (opening-afresh). They
-            # take from half a minute to the better part of one each, so they are here and not in the
-            # core job, which is the longest of the four.
+            # again for what is not the test's, begun afresh by the tests' helper (opening-afresh); the File
+            # menu asked for before the app pack that it waits for is in (file-menu-early). They take from
+            # half a minute to the better part of one each, so they are here and not in the core job, which
+            # is the longest of the four.
             standalone: >-
               e2e/startup-open-timeout.e2e.ts
               e2e/startup-unanswered-script.e2e.ts
               e2e/sse-name-box.e2e.ts
               e2e/opening-afresh.e2e.ts
+              e2e/file-menu-early.e2e.ts
           - name: core features and the Chinese labels, Chinese
             group: zh-core
             lang: zh_CN.UTF-8
